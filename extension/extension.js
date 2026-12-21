@@ -96,12 +96,12 @@ function activate(ctx){
     const key=createHash('sha256').update(process.platform==='win32'?dir.toLowerCase():dir).digest('hex');
     return path.join(ctx.globalStorageUri.fsPath,'open-'+key+'.json');
   }
-  async function openWorkspace(cwd,id){
+  async function openWorkspace(cwd,id,change=false){
     const file=requestFile(cwd),token=randomBytes(12).toString('hex');
     await fs.promises.mkdir(path.dirname(file),{recursive:true});
     const temp=file+'.'+token;
     try{
-      await fs.promises.writeFile(temp,JSON.stringify({id,token,expires:Date.now()+120000}),{flag:'wx'});
+      await fs.promises.writeFile(temp,JSON.stringify({id,token,change,expires:Date.now()+120000}),{flag:'wx'});
       await fs.promises.rename(temp,file);
       await vscode.commands.executeCommand('vscode.openFolder',vscode.Uri.file(cwd),true);
     }catch(e){
@@ -122,7 +122,7 @@ function activate(ctx){
       try{data=JSON.parse(await fs.promises.readFile(claimed,'utf8'))}
       finally{void fs.promises.unlink(claimed).catch(()=>{})}
       if(!(data.expires>Date.now())||typeof data.id!=='string'||!inProject(cwd))return;
-      destination={id:data.id,cwd};
+      destination={id:data.id,cwd,change:data.change===true};
       const existing=view;
       await vscode.commands.executeCommand('savedChatTabs.panel.focus');
       if(existing&&existing===view&&destination)await refresh(true);
@@ -180,21 +180,142 @@ function activate(ctx){
     const [a,b]=await Promise.all([resolve(listed),resolve(reported)]);
     return inProject(a)&&sameFolder(a,b);
   }
+  const folderKey=id=>'chatFolder.'+id;
+  const savedFolder=id=>ctx.globalState.get(folderKey(id));
+  const label=dir=>dir.replace(/^[a-z](?=:)/,c=>c.toUpperCase());
+  function folderInfo(t,cwd){
+    const saved=savedFolder(t.id);
+    const roots=sameFolder(saved?.cwd,cwd)?[cwd,...saved.roots.filter(r=>!sameFolder(r,cwd))]:[cwd];
+    return {cwd,roots,local:inProject(cwd)};
+  }
+  async function actualFolder(s,t){
+    const {thread}=await s.call('thread/read',{threadId:t.id,includeTurns:false});
+    if(thread?.id!==t.id||!localPath(thread.cwd))throw Error('Could not verify the chat folder. Refresh Saved Chats.');
+    return thread;
+  }
   async function refresh(restore){
     const count=++loading, s=await ensure();
     options(s);
     const found=await list(s);
     if(count!==loading)return;
-    const next=new Map(found.map(t=>[t.id,{...t,local:inProject(t.cwd)}]));
+    const next=new Map(found.map(t=>[t.id,{...t,listed:t.cwd,...folderInfo(t,savedFolder(t.id)?.cwd||t.cwd)}]));
+    const target=destination;
+    const chat=target&&next.get(target.id);
+    if(chat&&!target.change){
+      const current=await actualFolder(s,chat);
+      Object.assign(chat,folderInfo(chat,localPath(current.cwd)));
+      if(count!==loading)return;
+    }
     for(const id of running.keys())if(!next.has(id)&&threads.has(id))next.set(id,threads.get(id));
     threads=next;
-    const target=destination;
-    const chat=target&&threads.get(target.id);
-    const selectId=chat?.local&&sameFolder(target.cwd,chat.cwd)?chat.id:undefined;
+    const selectId=chat&&(target.change||(chat.local&&sameFolder(target.cwd,chat.cwd)))?chat.id:undefined;
     const delivered=await post('list',{items:[...threads.values()],restore:restore?ctx.workspaceState.get('layout',{}):null,
       running:[...running.keys()],turns:[...running].map(([id,t])=>[id,t.accepted?t.turnId:null]),
       selectId,missing:!!target&&!selectId,version:require('./package.json').version});
-    if(delivered!==false&&view&&destination===target)destination=undefined;
+    if(delivered!==false&&view&&destination===target){
+      destination=undefined;
+      if(selectId&&target.change)await changeWorkspace(selectId,target.cwd);
+    }
+  }
+  async function chooseWorkspace(t,original){
+    const options=[
+      {label:'Use current workspace',description:folders().map(label).join(' · ')},
+      {label:'Choose folder…',description:'Use one local folder'},
+      {label:'Manage workspace folders…',description:'Select folders from this VS Code workspace'},
+      {label:'Restore original folder',description:label(original)}
+    ];
+    const pick=(items,opts)=>vscode.window.showQuickPick(items,{title:t.title,...opts});
+    const choice=await pick(options,{placeHolder:'Change chat workspace'});
+    if(!choice)return;
+    if(choice===options[3])return [original];
+    if(choice===options[1]){
+      const [uri]=await vscode.window.showOpenDialog({canSelectFiles:false,canSelectFolders:true,canSelectMany:false,openLabel:'Use folder'})||[];
+      if(!uri)return;
+      if(uri.scheme!=='file')throw Error('Choose a local folder.');
+      return [uri.fsPath];
+    }
+    const candidates=folders();
+    if(inProject(t.cwd)&&!candidates.some(f=>sameFolder(f,t.cwd))&&choice===options[2])candidates.push(t.cwd);
+    let items=candidates.map(dir=>({label:label(dir),dir,picked:t.roots.some(r=>sameFolder(r,dir))}));
+    if(choice===options[2])items=await pick(items,{canPickMany:true,placeHolder:'Choose one or more folders for this chat'});
+    if(!items?.length)return;
+    const primary=items.length===1?items[0]:await pick(items,{placeHolder:'Choose the working folder for commands and relative paths'});
+    if(primary)return [primary.dir,...items.filter(x=>x!==primary).map(x=>x.dir)];
+  }
+  async function checkRoots(roots){
+    checkLocal();
+    for(const dir of roots){
+      if(!inProject(dir)||!inProject(await fs.promises.realpath(dir))||!(await fs.promises.stat(dir)).isDirectory())
+        throw Error('Open all selected folders in a trusted workspace first.');
+    }
+  }
+  function validateResume(res,id,cwd,roots){
+    if(res.thread?.id!==id||res.modelProvider!=='openai'||!sameFolder(cwd,res.cwd))
+      throw Error('Codex did not confirm the selected chat, provider and folder. Refresh Saved Chats.');
+    if(!['readOnly','workspaceWrite'].includes(res.sandbox?.type))
+      throw Error('Unsupported sandbox. Check your Codex permissions.');
+    if(roots&&(!Array.isArray(res.runtimeWorkspaceRoots)||roots.length!==res.runtimeWorkspaceRoots.length||
+      !roots.every(dir=>res.runtimeWorkspaceRoots.some(r=>sameFolder(dir,r)))))
+      throw Error('Codex did not confirm all selected folders. Refresh Saved Chats and check the workspace.');
+  }
+  async function releaseWorkspace(s,id,status){
+    if(connection!==s||s.dead)throw Error('Connection changed. Try again.');
+    if(!loaded.has(id)&&status!=='idle')return false;
+    // A loaded thread can keep the old cwd even after unsubscribe acknowledges.
+    if(running.size||moving.size>1)throw Error('Wait for other Saved Chats tasks to finish before switching folders.');
+    connection=undefined;loaded.clear();
+    await s.close();
+    return true;
+  }
+  async function changeWorkspace(id,destinationFolder){
+    const t=threads.get(id);
+    if(!t||moving.has(id))return post('workspaceEnd',{id,message:'Wait for the chat update to finish.'});
+    moving.add(id);
+    let message='';
+    try{
+      checkLocal();
+      if(running.has(id)||recording?.id===id||t.provider!=='openai')throw Error('Choose an idle OpenAI chat first.');
+      const original=savedFolder(id)?.original||localPath(t.listed)||t.cwd;
+      const selected=destinationFolder?[destinationFolder]:await chooseWorkspace(t,original);
+      if(!selected)return;
+      const roots=selected.map(localPath),cwd=roots[0];
+      checkLocal();
+      if(!cwd||/^[\\/]{2}/.test(cwd)||!(await fs.promises.stat(cwd).catch(()=>null))?.isDirectory())
+        throw Error('This folder is unavailable. Choose an existing local folder.');
+      let s=await ensure();
+      const current=await actualFolder(s,t);
+      if(current.status?.type==='active')throw Error('Wait for the current turn to finish first.');
+      if(!inProject(cwd)&&roots.length===1&&!destinationFolder){
+        await releaseWorkspace(s,id,current.status?.type);
+        await openWorkspace(cwd,id,true);
+        message='Confirm the change in the new window, then refresh this chat.';
+        return;
+      }
+      const detail=['Current folder',label(localPath(current.cwd)),'','New working folder',label(cwd),
+        ...(roots.length>1?['','Additional folders',...roots.slice(1).map(label)]:[]),'',
+        'This updates the saved Codex chat. Future commands and edits can use the selected folders.'].join('\n');
+      if(await vscode.window.showWarningMessage('Change workspace for “'+t.title+'”?',{modal:true,detail},'Change workspace')!=='Change workspace')return;
+      const latest=await actualFolder(s,t);
+      if(!sameFolder(latest.cwd,current.cwd)||latest.modelProvider!=='openai'||!threads.has(id))throw Error('Chat changed. Refresh and try again.');
+      if(latest.status?.type==='active'||(await history(s,id,1)).active)throw Error('Wait for the current turn to finish first.');
+      await checkRoots(roots);
+      if(await releaseWorkspace(s,id,latest.status?.type)){
+        s=await ensure();
+        const fresh=await actualFolder(s,t);
+        if(!sameFolder(fresh.cwd,current.cwd)||fresh.modelProvider!=='openai'||fresh.status?.type==='active')
+          throw Error('Chat changed while reconnecting. Refresh and try again.');
+      }
+      await checkRoots(roots);
+      const res=await s.call('thread/resume',{threadId:id,cwd,runtimeWorkspaceRoots:roots,excludeTurns:true});
+      validateResume(res,id,cwd,roots);
+      await checkRoots(roots);
+      await ctx.globalState.update(folderKey(id),{original,cwd,roots});
+      loaded.set(id,{cwd,roots});
+      Object.assign(threads.get(id),folderInfo(t,cwd));
+      message='Workspace changed to '+label(cwd);
+      await refresh(false);
+    }catch(e){message='Workspace change failed · '+e.message}
+    finally{moving.delete(id);post('workspaceEnd',{id,message})}
   }
   async function loadArchive(){
     const epoch=++archiveEpoch;
@@ -241,8 +362,14 @@ function activate(ctx){
   async function read(id,more=false){
     if(!threads.has(id)||running.has(id))return;
     const n=Math.min(300,(limits.get(id)||20)+(more?30:0));limits.set(id,n);
-    const data=await history(await ensure(),id,n);
-    if(!running.has(id))post('history',{id,...data,more:data.more&&n<300});
+    const s=await ensure(),t=threads.get(id);
+    if(!t)return;
+    const [data,current]=await Promise.all([history(s,id,n),actualFolder(s,t)]);
+    if(!running.has(id)&&threads.get(id)===t){
+      const folder=folderInfo(t,localPath(current.cwd));
+      Object.assign(t,folder);
+      post('history',{id,...data,folder,more:data.more&&n<300});
+    }else if(!running.has(id)&&threads.has(id))return read(id,more);
   }
   function event(method,p){
     if(method==='account/rateLimits/updated'){
@@ -336,7 +463,7 @@ function activate(ctx){
     }finally{if(task)task.steering=false}
   }
   async function send(id,text,model,effort,reviewer,paths=[],images=[]){
-    if(moving.has(id))return post('rejected',{id,text,message:'Wait for the archive action to finish.'});
+    if(moving.has(id))return post('rejected',{id,text,message:'Wait for the chat update to finish.'});
     const t=threads.get(id);
     if(running.has(id))return post('activity',{id,text:'Already working…'});
     if(!t||(!text?.trim()&&!images?.length&&!paths?.length))return post('rejected',{id,text,message:'Refresh Saved Chats and check the message before sending.'});
@@ -367,17 +494,18 @@ function activate(ctx){
       const cwd=localPath(state.thread.cwd);
       if(!await verifiedFolder(t.cwd,cwd))throw Error('The chat folder changed. Refresh Saved Chats first.\nListed folder: '+t.cwd+'\nCodex folder: '+(cwd||'Unavailable'));
       if(state.thread.modelProvider!=='openai')throw Error('Codex did not confirm the OpenAI provider. Refresh Saved Chats first.');
-      if(!sameFolder(loaded.get(id),cwd)){
+      if(!sameFolder(loaded.get(id)?.cwd,cwd)){
         stage='Resuming chat';
         const res=await s.call('thread/resume',{threadId:id,cwd,excludeTurns:true});
-        if(res.thread?.id!==id||res.modelProvider!=='openai')throw Error('Codex returned a different thread or provider.');
-        if(!await verifiedFolder(cwd,res.cwd))throw Error('Codex resumed in a different folder.\nExpected: '+cwd+'\nReceived: '+(res.cwd||'Unavailable'));
-        if(!['readOnly','workspaceWrite'].includes(res.sandbox?.type))throw Error('Unsupported sandbox ('+(res.sandbox?.type||'unknown')+'). Continue in the official Codex view.');
-        loaded.set(id,cwd);
+        validateResume(res,id,cwd,savedFolder(id)&&t.roots);
+        const roots=res.runtimeWorkspaceRoots?.length?res.runtimeWorkspaceRoots:[cwd];
+        await checkRoots(roots);
+        loaded.set(id,{cwd,roots});
       }
       checkLocal();
       if(!inProject(cwd))throw Error('The workspace changed. Refresh Saved Chats.');
       stage='Starting reply';
+      await checkRoots(loaded.get(id).roots);
       task.cwd=t.cwd;
       task.accept=()=>{
         task.accept=null;
@@ -413,6 +541,7 @@ function activate(ctx){
     if(!threads.has(id))return;
     switch(m.type){
       case 'read':return read(id,m.more);
+      case 'workspace':return changeWorkspace(id);
       case 'openFolder':{
         checkLocal();
         const cwd=localPath(threads.get(id).cwd);

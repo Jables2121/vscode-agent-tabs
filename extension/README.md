@@ -17,7 +17,9 @@ Saved Chat Tabs lets you read chats across workspaces. To keep commands and edit
 
 ## Scope
 
-- The folder above the conversation shows the chat’s working directory. Windows drive letters appear in uppercase. This changes only the display and leaves the original folder and workspace checks intact.
+- Click the folder above an idle conversation to change its working directory. **Use current workspace** includes all open local folders. **Manage workspace folders** lets you select a subset and choose the primary working folder. Add other folders to VS Code first with **File → Add Folder to Workspace**. This uses experimental Codex workspace roots.
+- **Choose folder** selects a single folder. For a folder outside the workspace, Saved Chats opens another VS Code window and asks you to confirm there. **Restore original folder** returns to the first recorded folder as a single root. Review the paths before confirming. The change affects the saved Codex chat and future turns. Files stay in place.
+- Saved Chats records the original and selected paths by chat ID in local extension storage. Codex can report an older folder in the list, so opening a tab checks its current working directory. A loaded chat may need a fresh connection. Finish other Saved Chats tasks first. Windows drive letters display in uppercase.
 
 - While Codex works, typing or pasting an image changes Stop to a send arrow. **Enter** or the arrow queues a follow-up above Weekly. **Shift+Enter** inserts a line break. Choose **Steer** to deliver a row immediately into the running turn. Otherwise queued messages run one per successful turn in order, even when you switch tabs. Click the text to return a row to an empty composer, the up arrow to move it first, or the trash icon to remove it. Stop and errors pause pending rows for manual sending. Queues stay in memory until reload. Approval requests still require a separate decision.
 

@@ -233,7 +233,10 @@ function controls(){
   if(!active||picker)return;
   const t=chats.get(active),st=item(active);
   const folder=displayFolder(t.cwd);
-  el('folder').textContent=el('folder').title=folder;
+  const extra=(t.roots||[]).filter(root=>root!==t.cwd);
+  el('folder').textContent=folder+(extra.length?' +'+extra.length:'');
+  el('folder').title=['Change chat workspace',folder,...extra.map(displayFolder)].join('\n');
+  el('folder').disabled=!!(st.busy||st.external||st.listening||st.changing||t.provider!=='openai');
   el('pin').textContent=pins.includes(active)?'★ Pinned':'☆ Pin';
   el('official').disabled=st.busy;
   showReview(st);
@@ -255,7 +258,7 @@ function controls(){
   }
   const note=st.note;
   el('notice').hidden=!note;el('notice').textContent=note;
-  draft.disabled=!!locked||st.messages===null||st.readFailed;
+  draft.disabled=!!locked||st.messages===null||st.readFailed||!!st.changing;
   const content=hasDraft(st),stop=st.busy&&!content;
   const send=el('send');
   send.className=stop?'stop':'';
@@ -459,6 +462,11 @@ el('refresh').onclick=()=>{banner('');tell('refresh');if(picker&&inArchive())fet
 el('scope').onchange=()=>{if(inArchive())fetchArchive();else results()};el('search').oninput=results;
 sort.onchange=()=>{results();el('results').scrollTop=0;save()};
 el('pin').onclick=()=>pin(active);
+el('folder').onclick=()=>{
+  const st=item(active);
+  if(st.busy||st.changing)return;
+  st.changing=true;st.note='';controls();tell('workspace',{id:active});
+};
 el('official').onclick=()=>tell('official',{id:active});
 draft.oninput=()=>{item(active).draft=draft.value;controls()};
 draft.onkeydown=e=>{
@@ -596,6 +604,10 @@ window.addEventListener('message',e=>{
     return;
   }
   const st=item(id),shown=id===active&&!picker;
+  if(m.type==='workspaceEnd'){
+    st.changing=false;st.note=m.message||'';
+    if(shown)controls();return;
+  }
   if(m.type==='review'||m.type==='reviewClosed'){
     if(m.type==='review')st.reviews.push(m);
     else st.reviews=st.reviews.filter(r=>r.key!==m.key);
@@ -635,6 +647,7 @@ window.addEventListener('message',e=>{
   if(m.type==='problem'){if(st.advance)pause(st);st.readFailed=st.loading;st.loading=false;st.note=m.message}
   if(m.type==='history'){
     if(st.busy){st.loading=false;return}
+    if(m.folder&&chats.has(id))Object.assign(chats.get(id),m.folder);
     if(shown&&st.messages)storeScroll();
     st.loading=false;st.readFailed=false;st.messages=m.messages;st.more=m.more;st.external=m.active;st.live.clear();
     if(st.advance){

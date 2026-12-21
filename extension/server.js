@@ -64,9 +64,17 @@ class Server {
     });
   }
   async init(){
-    await this.call('initialize',{clientInfo:{name:'saved_chat_tabs',title:'Saved Chat Tabs',version:require('./package.json').version}});
+    await this.call('initialize',{capabilities:{experimentalApi:true},clientInfo:{name:'saved_chat_tabs',title:'Saved Chat Tabs',version:require('./package.json').version}});
     this.write({method:'initialized',params:{}});
     return this;
+  }
+  async close(){
+    if(this.dead)return;
+    await new Promise(resolve=>{
+      const timeout=setTimeout(()=>this.child.kill(),3000);
+      this.child.once('close',()=>{clearTimeout(timeout);resolve()});
+      this.child.stdin.end();
+    });
   }
   dispose(){this.child.stdin.end();this.child.kill()}
 }
