@@ -1,3 +1,4 @@
+#weekly:has(+ #composer[hidden]){margin:8px 12px 12px;padding-bottom:10px;border-radius:16px}
 :root{
   color-scheme:light dark;
   --bg:var(--vscode-sideBar-background,#252429);
@@ -40,7 +41,24 @@ input{flex:1}
 #meta,footer{gap:4px;justify-content:space-between}
 #meta{padding:5px 8px 5px 14px;border-bottom:1px solid var(--border)}
 #log{overflow:auto;flex:1;padding:6px 15px 12px;overflow-wrap:anywhere;scrollbar-gutter:stable}
-article{margin:14px auto;white-space:pre-wrap;max-width:780px;line-height:1.58}
+article{margin:20px auto;max-width:780px;line-height:1.58}
+.you,.changes{white-space:pre-wrap}
+article p{margin:.75em 0}
+article :is(h1,h2,h3,h4,h5,h6){margin:1.3em 0 .5em;line-height:1.35;font-size:1.05em;font-weight:600}
+article h1{font-size:1.4em}article h2{font-size:1.24em}article h3{font-size:1.13em}
+article :is(ul,ol){padding-left:1.65em;margin:.55em 0}
+li+li{margin-top:.3em}
+article blockquote{margin:1em 0;padding-left:12px;border-left:3px solid var(--border);color:var(--dim)}
+hr{border:none;border-top:1px solid var(--border);margin:16px 0}
+.table{overflow-x:auto;margin:12px 0}
+table{border-collapse:collapse;text-align:left;width:100%;font-size:.97em;overflow-wrap:normal}
+td,th{padding:7px 9px;border-bottom:1px solid var(--border);vertical-align:top}
+th{background:var(--box);font-weight:600}
+.right{text-align:right}.center{text-align:center}
+a,.file{display:inline;white-space:normal;overflow-wrap:anywhere;padding:0;text-align:inherit;color:var(--vscode-textLink-foreground,#7fbaff);text-decoration:none}
+a:hover,.file:hover{text-decoration:underline;background:none}
+.codeblock{background:var(--vscode-textCodeBlock-background,var(--box));border:1px solid var(--border);border-radius:10px;overflow:hidden;margin:10px 0}
+.language{color:var(--dim);padding:6px 12px;font-size:.9em;border-bottom:1px solid var(--border)}
 article.you{background:var(--box);border-radius:10px 10px 3px 10px;padding:9px 12px;margin-left:max(6%,calc(50% - 390px));width:fit-content;margin-right:max(0px,calc(50% - 390px))}
 article.progress,article.changes{font-size:.94em;color:var(--dim)}
 article.error,#error{color:var(--vscode-errorForeground,#ff8f99)}
@@ -49,11 +67,21 @@ pre,code{font-family:var(--vscode-editor-font-family,monospace);font-size:.97em;
 pre{overflow-x:auto;padding:10px 12px;line-height:1.5;white-space:pre;margin:7px 0}
 code{padding:1px 3px}
 #notice,#error{padding:7px 12px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:30vh;overflow:auto}
-#composer{border:1px solid var(--border);border-radius:10px;background:var(--box);margin:6px 10px 11px;padding:6px;flex:none}
-#composer:focus-within{border-color:var(--vscode-focusBorder,var(--accent))}
-textarea{width:100%;resize:vertical;min-height:42px;max-height:40vh;display:block}
+#weekly{display:flex;flex:none;align-items:center;gap:7px;margin:4px 21px -16px;padding:10px 14px 26px;background:var(--box);border-radius:17px 17px 0 0;font-size:12px}
+#remaining{margin-left:auto}
+#reset{color:var(--dim)}
+#composer{position:relative;border:1px solid color-mix(in srgb,var(--text) 13%,transparent);border-radius:21px;background:var(--box);margin:0 8px 15px;padding:7px;flex:none}
+#composer:focus-within{border-color:color-mix(in srgb,var(--text) 32%,transparent)}
+textarea{width:100%;resize:none;min-height:48px;max-height:35vh;display:block;padding:7px 5px;field-sizing:content}
 textarea:focus-visible{outline:0}
 footer{padding:3px 3px 1px 6px}
-#send{background:var(--accent);color:var(--vscode-button-foreground,#fff);padding:4px 14px}
+#send{background:var(--accent);color:var(--vscode-button-foreground,#fff);padding:0;width:28px;height:28px;border-radius:50%;font-size:18px}
+#choice{border-radius:16px;font-size:12px;max-width:80%;overflow:hidden;text-overflow:ellipsis;padding:4px 9px}
+#choice[aria-expanded=true]{background:var(--hover)}
+#settings{position:absolute;right:8px;bottom:44px;width:min(270px,90%);max-height:60vh;overflow:auto;background:var(--vscode-editorWidget-background,var(--box));border:1px solid var(--border);box-shadow:0 5px 22px #0003;border-radius:17px;padding:12px}
+#settings label{display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--dim);font-size:12px}
+#settings label+label{margin-top:9px}
+#settings select{max-width:72%;border-radius:8px}
+@media(max-width:340px){#weekly{margin-inline:11px;gap:4px;font-size:11px;padding-inline:8px}#weekly svg{display:none}}
 #send:hover:not(:disabled){background:var(--vscode-button-hoverBackground,var(--accent))}
 #status{font-size:11px}

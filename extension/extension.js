@@ -5,6 +5,27 @@ const path=require('node:path');
 const {randomBytes}=require('node:crypto');
 const {Server,findBinary,list,history}=require('./server');
 function activate(ctx){
+  let models=[],optionsEpoch=0;
+  function usage(snapshot){
+    const week=[snapshot?.primary,snapshot?.secondary].find(w=>w?.windowDurationMins===10080);
+    post('usage',{remaining:Number.isFinite(week?.usedPercent)?Math.max(0,Math.min(100,100-week.usedPercent)):null,
+      reset:week?.resetsAt});
+  }
+  function options(s){
+    const epoch=++optionsEpoch;
+    const current=()=>epoch===optionsEpoch&&s===connection;
+    s.call('account/rateLimits/read').then(r=>{
+      if(current())usage(r.rateLimitsByLimitId?.codex??r.rateLimits);
+    }).catch(()=>{if(current())usage(null)});
+    s.call('model/list',{includeHidden:false,limit:100}).then(r=>{
+      if(!current())return;
+      models=r.data.filter(x=>!x.hidden&&x.model).map(x=>({
+        id:x.model,name:x.displayName||x.model,default:x.defaultReasoningEffort,
+        efforts:(x.supportedReasoningEfforts||[]).map(e=>e.reasoningEffort)
+      }));
+      post('models',{models});
+    }).catch(()=>{if(current()){models=[];post('models',{models})}});
+  }
   let connection,connecting,view,threads=new Map(),loading=0;
   const running=new Map(), loaded=new Set(),limits=new Map();
   const folders=()=> (vscode.workspace.workspaceFolders||[]).filter(x=>x.uri.scheme==='file').map(x=>x.uri.fsPath);
@@ -34,6 +55,7 @@ function activate(ctx){
   }
   async function refresh(restore){
     const count=++loading, s=await ensure();
+    options(s);
     const found=await list(s);
     if(count!==loading)return;
     const next=new Map(found.map(t=>[t.id,{...t,local:inProject(t.cwd)}]));
@@ -48,6 +70,10 @@ function activate(ctx){
     if(!running.has(id))post('history',{id,...data,more:data.more&&n<300});
   }
   function event(method,p){
+    if(method==='account/rateLimits/updated'){
+      if(!p.rateLimits?.limitId||p.rateLimits.limitId==='codex')usage(p.rateLimits);
+      return;
+    }
     const id=p.threadId;
     const task=running.get(id);
     if(!task)return;
@@ -64,7 +90,7 @@ function activate(ctx){
       read(id).catch(e=>fail(e,id));refresh(false).catch(e=>fail(e));
     }
   }
-  async function send(id,text){
+  async function send(id,text,model,effort){
     checkLocal();
     const t=threads.get(id);
     if(!t||running.has(id)||!text?.trim())return;
@@ -72,6 +98,13 @@ function activate(ctx){
     try{
       if(!inProject(t.cwd))throw Error('Open the original folder to reply. This tab is available for reading.');
       const s=await ensure();
+      const overrides={};
+      if(model||effort){
+        const choice=models.find(x=>x.id===model);
+        if(!choice||(effort&&!choice.efforts.includes(effort)))throw Error('Model or reasoning level unavailable. Refresh and choose again.');
+        overrides.model=model;
+        if(effort)overrides.effort=effort;
+      }
       const account=await s.call('account/read',{refreshToken:false});
       if(account.account?.type!=='chatgpt'||t.provider!=='openai')throw Error('Replies require a ChatGPT sign-in and the OpenAI provider. Check the official Codex view. No message was sent.');
       const state=await s.call('thread/read',{threadId:id,includeTurns:false});
@@ -84,7 +117,7 @@ function activate(ctx){
         loaded.add(id);
       }
       post('sent',{id,text});
-      const reply=await s.call('turn/start',{threadId:id,input:[{type:'text',text,text_elements:[]}]});
+      const reply=await s.call('turn/start',{threadId:id,...overrides,input:[{type:'text',text,text_elements:[]}]});
       task.turnId=reply.turn.id;
     }catch(e){
       running.delete(id);post('rejected',{id,text,message:e.message});loaded.delete(id);
@@ -100,7 +133,18 @@ function activate(ctx){
     if(!threads.has(id))return;
     switch(m.type){
       case 'read':return read(id,m.more);
-      case 'send':if(typeof m.text==='string')return send(id,m.text);break;
+      case 'send':if(typeof m.text==='string')return send(id,m.text,m.model,m.effort);break;
+      case 'file':{
+        checkLocal();
+        const cwd=threads.get(id).cwd;
+        if(!inProject(cwd)||typeof m.href!=='string'||/^[a-z]+:|^[\\/]{2}/i.test(m.href))return;
+        const file=path.resolve(cwd,decodeURIComponent(m.href.split('#')[0]));
+        if(!inProject(file)||!inProject(await fs.promises.realpath(file)))throw Error('Link is outside the workspace.');
+        const uri=vscode.Uri.file(file);
+        if((await fs.promises.stat(file)).isDirectory())await vscode.commands.executeCommand('revealInExplorer',uri);
+        else await vscode.window.showTextDocument(uri,{preview:true});
+        break;
+      }
       case 'stop':{
         const turnId=running.get(id)?.turnId;
         if(turnId)return (await ensure()).call('turn/interrupt',{threadId:id,turnId});
@@ -127,7 +171,7 @@ function activate(ctx){
         const nonce=randomBytes(18).toString('hex');
         const listener=w.onDidReceiveMessage(m=>handle(m).catch(e=>fail(e,m.id)));
         v.onDidDispose(()=>{listener.dispose();if(view===v)view=undefined});
-        w.html=resource('panel.html').replaceAll('NONCE',nonce).replace('/*CSS*/',()=>resource('style.css')).replace('/*JS*/',()=>resource('panel.js'));
+        w.html=resource('panel.html').replaceAll('NONCE',nonce).replace('/*CSS*/',()=>resource('style.css')).replace('/*JS*/',()=>resource('marked.min.js')+'\n;'+resource('panel.js'));
       }
     },{webviewOptions:{retainContextWhenHidden:true}})
   );

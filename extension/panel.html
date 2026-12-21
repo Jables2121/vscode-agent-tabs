@@ -16,9 +16,14 @@
 <div id="meta"><span id="folder"></span><button id="pin"></button><button id="official" title="Open in the official Codex extension">Open in Codex ↗</button></div>
 <div id="log" tabindex="0" aria-label="Conversation"></div>
 <div id="notice" role="status" hidden></div>
-<div id="composer">
-<textarea rows="3" id="draft" aria-label="Message to Codex" placeholder="Continue this chat…"></textarea>
-<footer><small id="status"></small><button id="send">Send</button></footer>
-</div>
 </section>
+<div id="weekly" role="status"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3a9 9 0 1 1-9 9M3 3l9 9"/><circle cx="12" cy="12" r="3"/></svg>Weekly <span id="remaining">Checking usage…</span><span id="reset"></span></div>
+<div id="composer" hidden>
+<textarea rows="2" id="draft" aria-label="Message to Codex" placeholder="Continue this chat…"></textarea>
+<footer><small id="status"></small><button id="choice" aria-expanded="false" aria-controls="settings">Chat default</button><button id="send" aria-label="Send">↑</button></footer>
+<div id="settings" hidden>
+<label>Model<select id="model"></select></label>
+<label id="reason">Reasoning<select id="effort"></select></label>
+</div>
+</div>
 <script nonce="NONCE">/*JS*/</script></body></html>
