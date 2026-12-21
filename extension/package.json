@@ -1,9 +1,10 @@
 {
   "name":"saved-chat-tabs",
-  "displayName":"Saved Chat Tabs",
+  "displayName":"Agent Tabs",
+  "author":"Jables2121",
   "description":"Local Codex conversations in independent right sidebar tabs. Search, pin and resume saved chats.",
   "publisher":"local-tools-jb",
-  "version":"0.1.26",
+  "version":"0.1.27",
   "activationEvents":["*"],
   "license":"MIT",
   "engines":{"vscode":"^1.106.0"},
@@ -12,8 +13,8 @@
   "extensionKind":["ui"],
   "capabilities":{"untrustedWorkspaces":{"supported":false},"virtualWorkspaces":{"supported":false}},
   "contributes":{
-    "viewsContainers":{"secondarySidebar":[{"id":"savedChatTabs","title":"Saved Chats","icon":"tabs.svg"}]},
-    "views":{"savedChatTabs":[{"id":"savedChatTabs.panel","type":"webview","name":"Saved Chats"}]},
-    "commands":[{"command":"savedChatTabs.show","title":"Saved Chats: Open Sidebar"}]
+    "viewsContainers":{"secondarySidebar":[{"id":"savedChatTabs","title":"Agents","icon":"tabs.svg"}]},
+    "views":{"savedChatTabs":[{"id":"savedChatTabs.panel","type":"webview","name":"Agents"}]},
+    "commands":[{"command":"savedChatTabs.show","title":"Agent Tabs: Open Sidebar"}]
   }
 }

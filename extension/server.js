@@ -42,7 +42,7 @@ class Server {
               this.write({id:msg.id,result:{decision:ok===true?'accept':'decline'}});
             });
           }else{
-            this.write({id:msg.id,error:{code:-32601,message:'Unsupported in Saved Chats'}});
+            this.write({id:msg.id,error:{code:-32601,message:'Unsupported in Agent Tabs'}});
             onEvent('local/declined',msg.params||{});
           }
         }else onEvent(msg.method,msg.params||{});
@@ -68,7 +68,7 @@ class Server {
     });
   }
   async init(){
-    await this.call('initialize',{capabilities:{experimentalApi:true},clientInfo:{name:'saved_chat_tabs',title:'Saved Chat Tabs',version:require('./package.json').version}});
+    await this.call('initialize',{capabilities:{experimentalApi:true},clientInfo:{name:'saved_chat_tabs',title:'Agent Tabs',version:require('./package.json').version}});
     this.write({method:'initialized',params:{}});
     return this;
   }

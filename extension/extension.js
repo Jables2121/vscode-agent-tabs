@@ -188,7 +188,7 @@ function activate(ctx){
       await vscode.commands.executeCommand('savedChatTabs.panel.focus');
       if(existing&&existing===view&&destination)await refresh(true);
     }catch(e){
-      vscode.window.showWarningMessage('Saved Chats could not open the requested chat. '+e.message);
+      vscode.window.showWarningMessage('Agent Tabs could not open the requested chat. '+e.message);
     }finally{checking=false}
   }
   let archived=new Map(),archiveEpoch=0;
@@ -212,7 +212,7 @@ function activate(ctx){
   const post=(type,data={})=>view?.webview.postMessage({type,...data});
   const fail=(e,id)=>post('problem',{id,message:String(e.message||e).slice(0,500)});
   const checkLocal=()=>{
-    if(!vscode.workspace.isTrusted||vscode.env.remoteName||!folders().length)throw Error('Open a trusted local folder in VS Code to use Saved Chats.');
+    if(!vscode.workspace.isTrusted||vscode.env.remoteName||!folders().length)throw Error('Open a trusted local folder in VS Code to use Agent Tabs.');
   };
   // An explicit selection is scoped to this chat and extension-host session.
   const confirmed=new Map();
@@ -259,7 +259,7 @@ function activate(ctx){
         return result;
       }catch(e){
         if(!/already has an active writer/i.test(e.message))throw e;
-        if(attempt===3)throw Error('Another window or Codex session has this chat open. Finish any active work, switch away from Saved Chats there or close that session, then try again.');
+        if(attempt===3)throw Error('Another window or Codex session has this chat open. Finish any active work, switch away from the Agents sidebar there or close that session, then try again.');
         await new Promise(resolve=>setTimeout(resolve,300*(attempt+1)));
       }
     }
@@ -296,7 +296,7 @@ function activate(ctx){
   }
   async function actualFolder(s,t){
     const {thread}=await s.call('thread/read',{threadId:t.id,includeTurns:false});
-    if(thread?.id!==t.id||!localPath(thread.cwd))throw Error('Could not verify the chat folder. Refresh Saved Chats.');
+    if(thread?.id!==t.id||!localPath(thread.cwd))throw Error('Could not verify the chat folder. Refresh Agent Tabs.');
     return thread;
   }
   async function refresh(restore,silent=false){
@@ -366,18 +366,18 @@ function activate(ctx){
   }
   function validateResume(res,id,cwd,roots){
     if(res.thread?.id!==id||res.modelProvider!=='openai'||!sameFolder(cwd,res.cwd))
-      throw Error('Codex did not confirm the selected chat, provider and folder. Refresh Saved Chats.');
+      throw Error('Codex did not confirm the selected chat, provider and folder. Refresh Agent Tabs.');
     if(!['readOnly','workspaceWrite'].includes(res.sandbox?.type))
       throw Error('Unsupported sandbox. Check your Codex permissions.');
     if(roots&&(!Array.isArray(res.runtimeWorkspaceRoots)||roots.length!==res.runtimeWorkspaceRoots.length||
       !roots.every(dir=>res.runtimeWorkspaceRoots.some(r=>sameFolder(dir,r)))))
-      throw Error('Codex did not confirm all selected folders. Refresh Saved Chats and check the workspace.');
+      throw Error('Codex did not confirm all selected folders. Refresh Agent Tabs and check the workspace.');
   }
   async function releaseWorkspace(s,id,status){
     if(connection!==s||s.dead)throw Error('Connection changed. Try again.');
     if(!loaded.has(id)&&status!=='idle')return false;
     // A loaded thread can keep the old cwd even after unsubscribe acknowledges.
-    if(running.size||moving.size>1)throw Error('Wait for other Saved Chats tasks to finish before switching folders.');
+    if(running.size||moving.size>1)throw Error('Wait for other Agent Tabs tasks to finish before switching folders.');
     await closeIdle(s);
     return true;
   }
@@ -601,7 +601,7 @@ function activate(ctx){
           throw Error('The turn ended or changed. Your follow-up is still queued.');
         const t=threads.get(id);
         if(!t||t.provider!=='openai'||!allowedFolder(id,t.cwd)||!sameFolder(task.cwd,t.cwd))
-          throw Error('The chat folder or provider changed. Refresh Saved Chats.');
+          throw Error('The chat folder or provider changed. Refresh Agent Tabs.');
       };
       verify();
       const {input,files}=await prepareInput(id,text,paths,images);
@@ -619,7 +619,7 @@ function activate(ctx){
     if(moving.has(id))return post('rejected',{id,text,message:'Wait for the chat update to finish.'});
     const t=threads.get(id);
     if(running.has(id))return post('activity',{id,text:'Already working…'});
-    if(!t||(!text?.trim()&&!images?.length&&!paths?.length))return post('rejected',{id,text,message:'Refresh Saved Chats and check the message before sending.'});
+    if(!t||(!text?.trim()&&!images?.length&&!paths?.length))return post('rejected',{id,text,message:'Refresh Agent Tabs and check the message before sending.'});
     const task={};running.set(id,task);
     let stage='Checking chat';
     try{
@@ -644,10 +644,10 @@ function activate(ctx){
       const empty=freshChats.get(id)?.empty;
       const state=empty?{thread:{id,cwd:t.cwd,modelProvider:t.provider}}:await s.call('thread/read',{threadId:id,includeTurns:false});
       if(state.thread?.status?.type==='active'||(!empty&&(await history(s,id,1)).active))throw Error('This chat appears busy. Finish the current turn in Codex first.');
-      if(state.thread?.id!==id)throw Error('Codex returned a different chat. Refresh Saved Chats first.');
+      if(state.thread?.id!==id)throw Error('Codex returned a different chat. Refresh Agent Tabs first.');
       const cwd=localPath(state.thread.cwd);
-      if(!await verifiedFolder(id,t.cwd,cwd))throw Error('The chat folder changed. Refresh Saved Chats first.\nListed folder: '+t.cwd+'\nCodex folder: '+(cwd||'Unavailable'));
-      if(state.thread.modelProvider!=='openai')throw Error('Codex did not confirm the OpenAI provider. Refresh Saved Chats first.');
+      if(!await verifiedFolder(id,t.cwd,cwd))throw Error('The chat folder changed. Refresh Agent Tabs first.\nListed folder: '+t.cwd+'\nCodex folder: '+(cwd||'Unavailable'));
+      if(state.thread.modelProvider!=='openai')throw Error('Codex did not confirm the OpenAI provider. Refresh Agent Tabs first.');
       if(!sameFolder(loaded.get(id)?.cwd,cwd)){
         stage='Resuming chat';
         const res=await resume(s,{threadId:id,cwd,excludeTurns:true});
@@ -662,7 +662,7 @@ function activate(ctx){
         overrides.collaborationMode={mode,settings:{model:selected,reasoning_effort:effort||null,developer_instructions:null}};
       }
       checkLocal();
-      if(!allowedFolder(id,cwd))throw Error('The workspace changed. Refresh Saved Chats.');
+      if(!allowedFolder(id,cwd))throw Error('The workspace changed. Refresh Agent Tabs.');
       stage='Starting reply';
       await checkRoots(loaded.get(id).roots,confirmed.get(id));
       task.cwd=t.cwd;
@@ -728,7 +728,7 @@ function activate(ctx){
   const heartbeat=setInterval(()=>{if(view||published||loaded.size)void syncWindows()},3000);
   function notify(id,detail){
     if((focused&&view?.visible&&visibleChat===id)||ctx.workspaceState.get('preferences')?.notify===false)return;
-    const title=threads.get(id)?.title||'Saved Chats';
+    const title=threads.get(id)?.title||'Agent Tabs';
     void vscode.window.showInformationMessage?.(title+' · '+detail,'Open chat').then(async choice=>{
       if(choice!=='Open chat'||disposed)return;
       await vscode.commands.executeCommand('savedChatTabs.panel.focus');
@@ -862,7 +862,7 @@ function activate(ctx){
         checkLocal();
         const t=threads.get(id);
         const name=(await vscode.window.showInputBox({title:'Rename Codex chat',value:t.title,
-          prompt:'This changes the title in Codex as well as Saved Chats.'}))?.trim();
+          prompt:'This changes the title in Codex as well as Agent Tabs.'}))?.trim();
         if(!name||name===t.title||!threads.has(id)||moving.has(id))return;
         const s=await ensure();
         await s.call('thread/name/set',{threadId:id,name});
@@ -875,7 +875,7 @@ function activate(ctx){
         const cwd=localPath(threads.get(id).cwd);
         if(inProject(cwd))return refresh(false);
         if(!path.isAbsolute(cwd)||/^[\\/]{2}/.test(cwd)||!(await fs.promises.stat(cwd).catch(()=>null))?.isDirectory())
-          throw Error('The original folder is unavailable. Check its location and refresh Saved Chats.');
+          throw Error('The original folder is unavailable. Check its location and refresh Agent Tabs.');
         return openWorkspace(cwd,id);
       }
       case 'attach':return attach(id,m.folder===true);
