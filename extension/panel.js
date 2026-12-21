@@ -190,6 +190,18 @@ function results(){
       const folder=displayFolder(t.cwd),title=t.title+' — '+folder;
       const b=archived?node('div','entry'):button('',title,()=>openTab(t.id),'entry');
       b.title=title;
+      if(!archived){
+        // Suppress middle-button autoscroll without taking focus from search.
+        b.onmousedown=e=>{if(e.button===1)e.preventDefault()};
+        b.onauxclick=e=>{
+          if(e.button!==1)return;
+          e.preventDefault();
+          if(tabs.includes(t.id)||!chats.has(t.id)||moving.has(t.id))return;
+          tabs.push(t.id);
+          row.classList.add('open');
+          save();strip();
+        };
+      }
       const dt=t.updated?new Date(t.updated*1000).toLocaleDateString(undefined,{month:'short',day:'numeric'}):'';
       const name=folder.split(/[\\/]/).filter(Boolean).pop()||'Local';
       b.append(node('span','title',(item(t.id).busy?'◌ ':'')+t.title),node('span','sub',name+'  ·  '+dt));

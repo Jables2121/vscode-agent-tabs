@@ -5,7 +5,7 @@ Free, independent preview for desktop VS Code 1.106+ and the official OpenAI Cod
 ## Open two saved chats
 
 1. In a trusted local folder, run **Saved Chats: Open Sidebar** from the Command Palette.
-2. Pick an existing conversation. Click **Chats** to open the list again and choose a second one.
+2. Click a conversation to switch to it, or middle-click to open a background tab and keep browsing the list. Middle-clicking an open chat leaves its tab in place.
 3. Switch tabs by title. The star pins a conversation at the top of the list. Closing a tab leaves the original chat intact.
 4. Use the refresh arrow for changes made in the official extension. Use **Open in Codex** for the official interface. That shortcut depends on the installed extension's local URI handler.
 
