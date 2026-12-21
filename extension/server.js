@@ -32,7 +32,11 @@ class Server {
       let msg;try{msg=JSON.parse(line)}catch{return}
       if(msg.method){
         if(msg.id!=null){
-          if(['item/commandExecution/requestApproval','item/fileChange/requestApproval'].includes(msg.method)){
+          if(msg.method==='item/tool/requestUserInput'){
+            Promise.resolve().then(()=>onEvent(msg.method,msg.params||{})).catch(()=>null).then(answers=>{
+              if(!this.dead)this.write({id:msg.id,result:{answers:answers||{}}});
+            });
+          }else if(['item/commandExecution/requestApproval','item/fileChange/requestApproval'].includes(msg.method)){
               // A single explicit decision applies only to this request.
             Promise.resolve().then(()=>onEvent(msg.method,msg.params||{})).catch(()=>false).then(ok=>{
               this.write({id:msg.id,result:{decision:ok===true?'accept':'decline'}});
@@ -145,15 +149,18 @@ function messages(turns){
         }
         rows.push({who:'You',text:parts.filter(Boolean).join('\n'),images,time:x.createdAt??t.startedAt});
       }
-      if(x.type==='agentMessage'&&x.text){
-        if(x.phase==='commentary')steps.push({text:x.text});
-        else answers.push({who:'Codex',text:x.text,time:x.createdAt??t.completedAt});
+      if(x.type==='agentMessage'&&(x.text||x.questions?.length)){
+        if(x.phase==='commentary'&&!x.questions?.length)steps.push({text:x.text});
+        else answers.push({who:'Codex',text:x.text||'',questions:x.questions,time:x.createdAt??t.completedAt});
       }
+      if(x.type==='plan'&&x.text)answers.push({who:'Codex',text:x.text,time:t.completedAt});
       if(x.type==='commandExecution'){
+        const command={command:x.command||'',output:(x.aggregatedOutput||'').slice(-32000),exit:x.exitCode};
         if(x.status==='failed'||(typeof x.exitCode==='number'&&x.exitCode!==0))steps.push({label:'Command failed'});
         else if(x.status==='inProgress')steps.push({label:'Running a command…'});
         else if(steps.at(-1)?.commands)steps.at(-1).commands++;
         else steps.push({commands:1});
+        (steps.at(-1).runs??=[]).push(command);
       }
       if(x.type==='webSearch')steps.push({label:'Searched the web'});
       if(x.type==='mcpToolCall')steps.push({label:'Used '+(x.tool||'a tool')});

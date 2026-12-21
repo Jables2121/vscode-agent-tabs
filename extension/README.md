@@ -17,6 +17,22 @@ Saved Chat Tabs lets you read chats across workspaces. To keep commands and edit
 
 ## Scope
 
+### Chats and settings
+
+- **＋** in the tab strip starts a Codex chat in an open folder. Send the first message before reloading to ensure Codex saves it. **Fork chat** in the tab menu or composer creates an independent conversation from an idle chat in the workspace.
+- **⚙** sets workspace defaults for model, reasoning and approval mode. Explicit tab choices take priority. Choose grouping by working folder or by the text before the first colon, such as GIT or FEAT. Search expands matching groups. Automatic refresh checks for changes every minute while the sidebar is visible and idle.
+- Scroll over the tab strip to move sideways. Right-click to close other tabs or tabs to the right. Bulk closing preserves busy and pinned tabs by default. **Ctrl+Shift+T** with focus in Saved Chats reopens a closed tab in this session. The same action is on the tab menu.
+- Tab indicators show drafts (✎), working (◌), questions (?), approvals (⚠), completed (✓), stopped (■) and failed (✕). Context shows the last reported token usage as a share of the model window for this session. Hover over it for counts.
+
+### Working with Codex
+
+- Select conversation text and click **Reply to selection** to insert a quotation. On a queued row, use the pencil to edit in place, then Save or Enter. Escape cancels. Arrows reorder pending rows.
+- Type **/** for the local command menu. Use **/plan** and **/default** to switch modes for subsequent turns, **/new** or **/fork** for chats, **/model**, **/permissions** and **/settings** for controls, **/rename** for the title and **/status** for usage. Enter a command on its own.
+- For an interactive question choose an option or write an answer, then Submit or Skip. Questions included in a response can also be quoted into a draft. These controls never approve commands or edits.
+- Expand command rows to inspect available output, limited to the last 32,000 characters per command. **Open diff** compares recorded before and after hunks in a read-only VS Code diff. It omits unchanged regions outside recorded hunks. Repeated edits are shown in sequence.
+
+### Conversation details
+
 - **This workspace** includes chats whose working folder is an open VS Code folder or a subfolder. Confirming an outside folder for replies leaves it under **All folders**.
 - **Ctrl+F** searches loaded conversation text. Enter and Shift+Enter move between matches. Escape closes search. Use **Load earlier messages** for older turns. The down arrow returns to the latest message.
 - Hover over a message for its local timestamp when available. Older messages can use the start or end time of their turn. The copy button beneath a reply copies the Markdown source.

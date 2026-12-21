@@ -28,6 +28,31 @@ function sameFolder(a,b){
 }
 function activate(ctx){
   const attachments=new Map();
+  const freshChats=new Map(),questions=new Map(),diffs=new Map();
+  function answer(key,values){
+    const q=questions.get(key);if(!q)return;
+    questions.delete(key);
+    const valid=running.get(q.id)===q.task&&vscode.workspace.isTrusted;
+    const entries=valid&&Array.isArray(values)?q.items.flatMap((item,i)=>
+      typeof values[i]==='string'&&values[i].trim()?[[item.id,{answers:[values[i]]}]]:[]):[];
+    q.resolve(Object.fromEntries(entries));post('answered',{id:q.id,key});
+  }
+  function showDiff(file){
+    if(!file||typeof file.patch!=='string'||!file.patch||file.patch.length>100000)return;
+    const before=[],after=[];
+    for(const line of file.patch.split('\n')){
+      if(/^(@@|diff --git |index |--- |\+\+\+ )/.test(line))continue;
+      if(!line.startsWith('+'))before.push(line.replace(/^[- ]/,''));
+      if(!line.startsWith('-'))after.push(line.replace(/^[+ ]/,''));
+    }
+    const name=path.basename(String(file.path)),key=randomBytes(10).toString('hex');
+    const uri=(side,lines)=>{
+      const u=vscode.Uri.from({scheme:'saved-chat-diff',path:'/'+key+'/'+side+'/'+name});
+      diffs.set(u.toString(),lines.join('\n'));return u;
+    };
+    while(diffs.size>=80)diffs.delete(diffs.keys().next().value);
+    return vscode.commands.executeCommand('vscode.diff',uri('before',before),uri('after',after),name+' · Recorded hunks'+(file.truncated?' (partial)':''));
+  }
   let recording;
   function stopVoice(){
     if(!recording)return;
@@ -144,6 +169,7 @@ function activate(ctx){
     post('reviewClosed',{id:r.id,key});
   }
   function cancelReviews(id){
+    for(const [key,q] of questions)if(!id||id===q.id)answer(key);
     for(const [key,r] of reviews)if(id===undefined||r.id===id)finishReview(key);
   }
   const folders=()=> (vscode.workspace.workspaceFolders||[]).filter(x=>x.uri.scheme==='file').map(x=>x.uri.fsPath);
@@ -198,12 +224,20 @@ function activate(ctx){
     if(thread?.id!==t.id||!localPath(thread.cwd))throw Error('Could not verify the chat folder. Refresh Saved Chats.');
     return thread;
   }
-  async function refresh(restore){
+  async function refresh(restore,silent=false){
     const count=++loading, s=await ensure();
-    options(s);
+    if(!silent)options(s);
     const found=await list(s);
     if(count!==loading)return;
     const next=new Map(found.map(t=>[t.id,{...t,listed:t.cwd,...folderInfo(t,savedFolder(t.id)?.cwd||t.cwd)}]));
+    for(const [id,t] of freshChats){
+      if(!next.has(id))next.set(id,t);
+      else if(!t.empty)freshChats.delete(id);
+    }
+    if(silent&&!destination){
+      const summary=map=>JSON.stringify([...map.values()].map(t=>[t.id,t.title,t.updated,t.listed]));
+      if(summary(next)===summary(threads))return;
+    }
     const target=destination;
     const chat=target&&next.get(target.id);
     if(chat){
@@ -215,6 +249,7 @@ function activate(ctx){
     threads=next;
     const selectId=chat?.local&&sameFolder(target.cwd,chat.cwd)?chat.id:undefined;
     const delivered=await post('list',{items:[...threads.values()],restore:restore?ctx.workspaceState.get('layout',{}):null,
+      prefs:ctx.workspaceState.get('preferences',{}),
       drafts:restore?[...threads.keys()].map(id=>[id,ctx.workspaceState.get('draft.'+id)]).filter(([,text])=>text):[],
       running:[...running.keys()],turns:[...running].map(([id,t])=>[id,t.accepted?t.turnId:null]),
       selectId,missing:!!target&&!selectId,version:require('./package.json').version});
@@ -355,7 +390,7 @@ function activate(ctx){
       }
       checkLocal();
       await s.call(restore?'thread/unarchive':'thread/archive',{threadId:id});
-      loaded.delete(id);limits.delete(id);
+      loaded.delete(id);limits.delete(id);freshChats.delete(id);
       if(restore)archived.delete(id);
       else threads.delete(id);
       post('moved',{id,restore});
@@ -365,6 +400,7 @@ function activate(ctx){
   }
   async function read(id,more=false){
     if(!threads.has(id)||running.has(id))return;
+    if(freshChats.get(id)?.empty)return post('history',{id,messages:[],more:false,active:false});
     const n=Math.min(300,(limits.get(id)||20)+(more?30:0));limits.set(id,n);
     const s=await ensure(),t=threads.get(id);
     if(!t)return;
@@ -381,8 +417,21 @@ function activate(ctx){
       return;
     }
     const id=p.threadId;
+    if(method==='thread/tokenUsage/updated'){
+      const used=p.tokenUsage?.last?.totalTokens,limit=p.tokenUsage?.modelContextWindow;
+      if(Number.isFinite(used)&&limit>0)post('context',{id,used,limit});
+      return;
+    }
     const task=running.get(id);
     if(!task)return;
+    if(method==='item/tool/requestUserInput'){
+      if(!view||!vscode.workspace.isTrusted||!p.questions?.length||(task.turnId&&task.turnId!==p.turnId))return {};
+      const key=randomBytes(16).toString('hex');
+      return new Promise(resolve=>{
+        questions.set(key,{id,task,resolve,items:p.questions});
+        Promise.resolve(post('question',{id,key,items:p.questions})).then(ok=>{if(ok===false)answer(key)},()=>answer(key));
+      });
+    }
     if(method==='item/commandExecution/requestApproval'||method==='item/fileChange/requestApproval'){
       if(task.turnId&&task.turnId!==p.turnId)return false;
       const t=threads.get(id),command=method.startsWith('item/command');
@@ -399,8 +448,10 @@ function activate(ctx){
     }
     if(task.turnId&&p.turnId&&task.turnId!==p.turnId)return;
     if(method==='turn/started'){task.turnId=p.turn.id;task.accept?.();post('activity',{id,text:'Thinking'})}
-    if(method==='item/agentMessage/delta')post('delta',{id,item:p.itemId,text:p.delta});
+    if(method==='item/agentMessage/delta'||method==='item/plan/delta')post('delta',{id,item:p.itemId,text:p.delta});
+    if(method==='item/commandExecution/outputDelta')post('output',{id,item:p.itemId,text:p.delta});
     if(method==='item/started'){
+      if(p.item?.type==='commandExecution')post('output',{id,item:p.item.id,command:p.item.command});
       if(p.item?.type==='fileChange'){
         task.changes??=new Map();
         task.changes.set(p.item.id,p.item.changes?.map(c=>c.path).join('\n'));
@@ -414,8 +465,9 @@ function activate(ctx){
         task.completed??=new Set();
         if(item.id&&task.completed.has(item.id))return;
         task.completed.add(item.id);
-        post('command',{id,failed:item.status==='failed'||(typeof item.exitCode==='number'&&item.exitCode!==0)});
+        post('command',{id,item:item.id,command:item.command,output:item.aggregatedOutput?.slice(-32000),exit:item.exitCode,failed:item.status==='failed'||(typeof item.exitCode==='number'&&item.exitCode!==0)});
       }else if(['fileChange','webSearch','mcpToolCall','agentMessage'].includes(item?.type)){
+        if(item.questions?.length)post('suggestions',{id,item:item.id,text:item.text,items:item.questions});
         post('activity',{id,text:item.phase==='final_answer'?'':'Thinking'});
       }
     }
@@ -478,7 +530,7 @@ function activate(ctx){
       post('steerFailed',{id,turnId,message:'Could not steer · '+e.message});
     }finally{if(task)task.steering=false}
   }
-  async function send(id,text,model,effort,reviewer,paths=[],images=[]){
+  async function send(id,text,model,effort,reviewer,paths=[],images=[],mode){
     if(moving.has(id))return post('rejected',{id,text,message:'Wait for the chat update to finish.'});
     const t=threads.get(id);
     if(running.has(id))return post('activity',{id,text:'Already working…'});
@@ -504,8 +556,9 @@ function activate(ctx){
       }
       const account=await s.call('account/read',{refreshToken:false});
       if(account.account?.type!=='chatgpt'||t.provider!=='openai')throw Error('Replies require a ChatGPT sign-in and the OpenAI provider. Check the official Codex view. No message was sent.');
-      const state=await s.call('thread/read',{threadId:id,includeTurns:false});
-      if(state.thread?.status?.type==='active'||(await history(s,id,1)).active)throw Error('This chat appears busy. Finish the current turn in Codex first.');
+      const empty=freshChats.get(id)?.empty;
+      const state=empty?{thread:{id,cwd:t.cwd,modelProvider:t.provider}}:await s.call('thread/read',{threadId:id,includeTurns:false});
+      if(state.thread?.status?.type==='active'||(!empty&&(await history(s,id,1)).active))throw Error('This chat appears busy. Finish the current turn in Codex first.');
       if(state.thread?.id!==id)throw Error('Codex returned a different chat. Refresh Saved Chats first.');
       const cwd=localPath(state.thread.cwd);
       if(!await verifiedFolder(id,t.cwd,cwd))throw Error('The chat folder changed. Refresh Saved Chats first.\nListed folder: '+t.cwd+'\nCodex folder: '+(cwd||'Unavailable'));
@@ -516,7 +569,12 @@ function activate(ctx){
         validateResume(res,id,cwd,savedFolder(id)&&t.roots);
         const roots=res.runtimeWorkspaceRoots?.length?res.runtimeWorkspaceRoots:[cwd];
         await checkRoots(roots,confirmed.get(id));
-        loaded.set(id,{cwd,roots});
+        loaded.set(id,{cwd,roots,model:res.model});
+      }
+      if(mode==='plan'||mode==='default'){
+        const selected=model||loaded.get(id)?.model||t.model||models.find(x=>x.isDefault)?.id||models[0]?.id;
+        if(!selected)throw Error('Choose a model to switch modes.');
+        overrides.collaborationMode={mode,settings:{model:selected,reasoning_effort:effort||null,developer_instructions:null}};
       }
       checkLocal();
       if(!allowedFolder(id,cwd))throw Error('The workspace changed. Refresh Saved Chats.');
@@ -526,6 +584,7 @@ function activate(ctx){
       task.accept=()=>{
         task.accept=null;
         task.accepted=true;
+        freshChats.delete(id);
         post('sent',{id,text,files,turnId:task.turnId});
         consumeFiles(id,files);
       };
@@ -535,8 +594,39 @@ function activate(ctx){
     }catch(e){
       if(task.accepted)return;
       if(running.get(id)===task){cancelReviews(id);running.delete(id)}
-      post('rejected',{id,text,message:stage+' failed · '+e.message});loaded.delete(id);
+      post('rejected',{id,text,message:stage+' failed · '+e.message});if(!freshChats.has(id))loaded.delete(id);
     }
+  }
+  let creating=false;
+  async function createChat(source){
+    if(creating)return;
+    creating=true;
+    try{
+      const s=await ensure(),origin=threads.get(source);
+      if(source&&(!origin||running.has(source)||moving.has(source)||origin.provider!=='openai'||freshChats.get(source)?.empty))
+        throw Error('Choose an idle, saved Codex chat to fork.');
+      let cwd=origin?.cwd||folders()[0];
+      if(!source&&folders().length>1){
+        cwd=(await vscode.window.showQuickPick(folders().map(dir=>({label:label(dir),dir})),{placeHolder:'New chat working folder'}))?.dir;
+        if(!cwd)return;
+      }
+      const roots=origin?.roots||[cwd];
+      await checkRoots(roots);
+      if((await s.call('account/read',{refreshToken:false})).account?.type!=='chatgpt')throw Error('Sign in with ChatGPT first.');
+      if(source){
+        const current=await actualFolder(s,origin);
+        if(!sameFolder(current.cwd,cwd)||current.status?.type==='active')throw Error('Refresh the chat and wait for it to finish first.');
+      }
+      const args={cwd,runtimeWorkspaceRoots:roots,modelProvider:'openai',approvalPolicy:'on-request'};
+      const res=source?await s.call('thread/fork',{...args,threadId:source,excludeTurns:true,deferGoalContinuation:true}):await s.call('thread/start',args);
+      const id=res.thread?.id;
+      if(!id||id===source)throw Error('Codex did not return a new chat.');
+      validateResume(res,id,cwd,roots);
+      const t={id,title:source?'Fork · '+origin.title:'New chat',provider:'openai',model:res.model,
+        cwd,listed:cwd,roots,inWorkspace:true,local:true,empty:!source,updated:Date.now()/1000};
+      loaded.set(id,{cwd,roots,model:res.model});freshChats.set(id,t);threads.set(id,t);
+      post('created',{chat:t});
+    }finally{creating=false}
   }
   async function handle(m){
     const id=m.id;
@@ -545,17 +635,28 @@ function activate(ctx){
       return;
     }
     if(m.type==='ready'||m.type==='refresh')return refresh(m.type==='ready');
+    if(m.type==='poll'){
+      if(view?.visible&&!moving.size&&!creating&&!connecting&&!running.size)await refresh(false,true);
+      return;
+    }
+    if(m.type==='new'||m.type==='fork')return createChat(m.type==='fork'?id:undefined).catch(e=>fail(e));
+    if(m.type==='preferences'){
+      const {model,effort,reviewer,group,refresh,protect}=m.prefs;
+      return ctx.workspaceState.update('preferences',{model,effort,reviewer,group,refresh,protect});
+    }
     if(m.type==='archives')return loadArchive();
     if(m.type==='archive'||m.type==='restore')return moveChat(id,m.type==='restore');
     if(m.type==='layout'){
       const valid=a=>Array.isArray(a)?[...new Set(a.filter(x=>threads.has(x)))]:[];
       return ctx.workspaceState.update('layout',{tabs:valid(m.tabs),pins:valid(m.pins),active:threads.has(m.active)?m.active:null,
-          autoReview:valid(m.autoReview),sort:m.sort==='recent'?'recent':'title'});
+          autoReview:valid(m.autoReview),manualReview:valid(m.manualReview),sort:m.sort==='recent'?'recent':'title'});
     }
     if(m.type==='steer'&&typeof m.text==='string')return steer(m);
-    if(m.type==='send'&&typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths,m.images);
+    if(m.type==='send'&&typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths,m.images,m.mode);
     if(!threads.has(id))return;
     switch(m.type){
+      case 'diff':return showDiff(m.file);
+      case 'answer':if(questions.get(m.key)?.id===id)answer(m.key,m.values);return;
       case 'draft':
         if(typeof m.text==='string')return ctx.workspaceState.update('draft.'+id,m.text||undefined);
         break;
@@ -614,6 +715,7 @@ function activate(ctx){
   function dispose(){cancelReviews();stopVoice();const s=connection;connection=undefined;s?.dispose();loaded.clear();running.clear()}
   ctx.subscriptions.push(
     {dispose},
+    vscode.workspace.registerTextDocumentContentProvider('saved-chat-diff',{provideTextDocumentContent:uri=>diffs.get(uri.toString())||''}),
     vscode.window.onDidChangeWindowState(state=>{if(state.focused)checkDestination()}),
     vscode.commands.registerCommand('savedChatTabs.show',()=>vscode.commands.executeCommand('savedChatTabs.panel.focus')),
     vscode.window.registerWebviewViewProvider('savedChatTabs.panel',{

@@ -10,7 +10,15 @@
 <button id="dismiss" aria-label="Close preview" title="Close (Esc)">×</button>
 <img id="fullImage" alt="Screenshot">
 </dialog>
-<header><button id="picker">Chats</button><div id="tabs" aria-label="Open chats"></div><button id="refresh" title="Refresh saved chats" aria-label="Refresh saved chats">↻</button></header>
+<header><button id="picker">Chats</button><div id="tabs" aria-label="Open chats"></div><button id="newChat" title="New chat">＋</button><button id="preferences" title="Saved Chats settings">⚙</button><button id="refresh" title="Refresh saved chats" aria-label="Refresh saved chats">↻</button></header>
+<dialog id="prefs"><strong>Workspace settings</strong>
+<label>Group chats<select id="groupBy"><option value="">None</option><option value="workspace">Workspace</option><option value="category">Title prefix</option></select></label>
+<label>Default model<select id="defaultModel"></select></label>
+<label>Reasoning<select id="defaultEffort"></select></label>
+<label>Default approval<select id="defaultReview"><option value="user">Ask for approval</option><option value="auto_review">Approve for me</option></select></label>
+<label><input id="autoRefresh" type="checkbox"> Refresh idle chats every minute</label>
+<label><input id="protectPins" type="checkbox"> Keep pinned tabs during bulk close</label>
+<footer><button id="cancelPrefs">Cancel</button><button id="savePrefs">Save</button></footer></dialog>
 <div id="error" role="alert" hidden></div>
 <div id="tabMenu" class="popup" hidden></div>
 <section id="library">
@@ -35,6 +43,7 @@
 <button id="jump" hidden title="Jump to bottom" aria-label="Jump to bottom">↓</button>
 </div>
 <div id="notice" role="status" hidden></div>
+<div id="questions" hidden></div>
 <div id="review" role="region" aria-label="Approval request" hidden>
 <div id="reviewBody">
 <strong id="reviewTitle"></strong>
@@ -53,6 +62,9 @@
 <div id="queue" aria-label="Queued follow-ups" hidden></div>
 <div id="weekly" role="status"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3a9 9 0 1 1-9 9M3 3l9 9"/><circle cx="12" cy="12" r="3"/></svg>Weekly <span id="remaining">Checking usage…</span><span id="reset"></span></div>
 <div id="composer" hidden>
+<button id="quote" hidden>↩ Reply to selection</button>
+<button id="plan" hidden title="Return to normal mode">Plan mode ×</button>
+<div id="slashes" class="popup" hidden></div>
 <div id="previews" aria-label="Pasted screenshots"></div>
 <div id="files"></div>
 <textarea rows="2" id="draft" aria-label="Message to Codex" placeholder="Continue this chat…"></textarea>
@@ -66,6 +78,7 @@
 <button id="send" aria-label="Send">↑</button></footer>
 <div id="adding" class="popup" hidden>
 <button id="addFiles">Add files or images</button><button id="addFolders">Add folders</button>
+<button id="togglePlan">Plan mode</button><button id="forkChat">Fork chat</button>
 </div>
 <div id="approvals" class="popup" hidden>
 <strong>How should Codex actions be approved?</strong>
