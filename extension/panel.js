@@ -7,8 +7,29 @@ let chats=new Map(),tabs=[],pins=[],active=null,picker=true,ready=false;
 const log=el('log'),draft=el('draft');
 let models=[];
 const choice=el('choice'),settings=el('settings'),model=el('model'),effort=el('effort');
-function toggleSettings(show){
-  settings.hidden=!show;choice.setAttribute('aria-expanded',String(show));
+const menus=[['choice','settings'],['approval','approvals'],['add','adding']];
+function menu(open){
+  for(const [trigger,popup] of menus){
+    el(popup).hidden=trigger!==open;el(trigger).setAttribute('aria-expanded',String(trigger===open));
+  }
+}
+function toggleSettings(show){menu(show?'choice':null)}
+for(const [trigger,popup] of menus)el(trigger).onclick=()=>menu(el(popup).hidden?trigger:null);
+for(const [id,reviewer] of [['ask','user'],['auto','auto_review']]){
+  el(id).onclick=()=>{item(active).reviewer=reviewer;menu();controls()};
+}
+for(const id of ['addFiles','addFolders']){
+  el(id).onclick=()=>{menu();tell('attach',{id:active,folder:id==='addFolders'})};
+}
+el('mic').onclick=()=>{menu();tell(item(active).listening?'cancelVoice':'voice',{id:active})};
+function chips(st){
+  const list=el('files');list.replaceChildren();
+  for(const f of st.files){
+    const chip=button(f.name+'  ×','Remove '+f.path,()=>{
+      st.files=st.files.filter(x=>x.path!==f.path);tell('remove',{id:active,path:f.path});chips(st);
+    });
+    chip.disabled=st.busy;list.append(chip);
+  }
 }
 function labels(s){return s==='xhigh'?'Extra high':s.charAt(0).toUpperCase()+s.slice(1)}
 function fill(select,values,value){
@@ -22,26 +43,33 @@ function choices(){
   if(!active)return;
   const st=item(active),selected=models.find(x=>x.id===st.model);
   const current=chats.get(active)?.model;
-  const name=models.find(x=>x.id===current)?.name||current||'Chat default';
+  const match=models.find(x=>x.id===current);
+  const resolved=selected||match||models.find(x=>x.isDefault)||models[0];
+  const name=match?.name||current||'Chat default';
   fill(model,[['','Use chat setting'],...models.map(x=>[x.id,x.name])],selected?.id||'');
-  const levels=selected?.efforts||[];
-  fill(effort,levels.map(x=>[x,labels(x)]),st.effort||'');
-  el('reason').hidden=!levels.length;
+  const levels=resolved?.efforts||[];
+  effort.replaceChildren();
+  if(!selected&&!match&&resolved)effort.append(node('small','','Selecting a level uses '+resolved.name));
+  if(!levels.length)effort.append(node('small','','No adjustable reasoning levels for this model.'));
+  for(const level of levels){
+    const b=button(labels(level),labels(level),()=>{
+      st.model=resolved.id;st.effort=level;choices();menu();choice.focus();
+    });
+    b.setAttribute('aria-pressed',String(st.effort===level));effort.append(b);
+  }
   choice.textContent=selected?selected.name+(st.effort?' · '+labels(st.effort):''):name;
   choice.title=models.length?'Choose model and reasoning for this chat':'Models unavailable. Refresh to retry.';
   choice.disabled=!models.length||st.busy;
   if(choice.disabled)toggleSettings(false);
 }
-choice.onclick=()=>toggleSettings(settings.hidden);
 model.onchange=()=>{
   const st=item(active),m=models.find(x=>x.id===model.value);
   st.model=m?.id;st.effort=m?.efforts.includes(m.default)?m.default:m?.efforts[0];choices();
 };
-effort.onchange=()=>{item(active).effort=effort.value;choices();toggleSettings(false);choice.focus()};
-document.onclick=e=>{if(!settings.contains(e.target)&&e.target!==choice)toggleSettings(false)};
-document.onkeydown=e=>{if(e.key==='Escape'&&!settings.hidden){toggleSettings(false);choice.focus()}};
+document.onclick=e=>{if(!menus.some(([a,b])=>el(a).contains(e.target)||el(b).contains(e.target)))menu()};
+document.onkeydown=e=>{if(e.key==='Escape')menu()};
 function item(id){
-  if(!state.has(id))state.set(id,{draft:'',messages:null,live:new Map(),note:'',activity:'',busy:false,scroll:null});
+  if(!state.has(id))state.set(id,{draft:'',files:[],reviewer:'user',messages:null,live:new Map(),note:'',activity:'',busy:false,scroll:null});
   return state.get(id);
 }
 function node(tag,cls,text){
@@ -76,7 +104,8 @@ function closeTab(id){
   if(item(id).busy)return;
   const idx=tabs.indexOf(id);tabs=tabs.filter(x=>x!==id);
   if(id===active){active=tabs[idx]||tabs.at(-1)||null;picker=!active||picker;if(active)request(active)}
-  if(!item(id).draft)state.delete(id);
+  if(item(id).listening)tell('cancelVoice',{id});
+  if(!item(id).draft&&!item(id).files.length)state.delete(id);
   save();paint();
 }
 function pin(id){
@@ -128,8 +157,19 @@ function controls(){
   el('send').title=st.busy?'Stop':'Send (Ctrl+Enter)';
   el('send').setAttribute('aria-label',el('send').title);
   choice.disabled=st.busy||!models.length;
-  el('send').disabled=st.busy?st.waiting:draft.disabled||!draft.value.trim();
-  el('status').textContent=st.busy?st.activity:locked?'Read only':'';
+  el('send').disabled=st.busy?st.waiting:st.listening||draft.disabled||!draft.value.trim();
+  el('approval').textContent=st.reviewer==='auto_review'?'Approve for me':'Ask for approval';
+  el('approval').title=el('approval').textContent;
+  el('ask').setAttribute('aria-pressed',String(st.reviewer==='user'));
+  el('auto').setAttribute('aria-pressed',String(st.reviewer==='auto_review'));
+  el('approval').disabled=st.busy;
+  el('add').disabled=draft.disabled||st.busy;
+  el('mic').disabled=!st.listening&&(draft.disabled||st.busy);
+  el('mic').setAttribute('aria-pressed',String(!!st.listening));
+  el('mic').title=st.listening?'Cancel dictation':'Dictate with Windows';
+  el('mic').setAttribute('aria-label',el('mic').title);
+  el('status').textContent=st.listening?'Listening… Click the microphone to cancel.':st.busy?st.activity:locked?'Read only':'';
+  chips(st);
 }
 function format(box,text){
   // Only consume lexer tokens. Never inject chat HTML or fetch images.
@@ -203,6 +243,7 @@ function transcript(){
   if(st.oldHeight){log.scrollTop=log.scrollHeight-st.oldHeight;delete st.oldHeight}
 }
 function paint(){
+  for(const [id,st] of state)if(st.listening&&(picker||active!==id))tell('cancelVoice',{id});
   toggleSettings(false);
   strip();el('library').hidden=!picker;el('conversation').hidden=el('composer').hidden=picker;
   if(picker){results();return}
@@ -221,7 +262,7 @@ el('send').onclick=()=>{
   if(!draft.value.trim())return;
   st.busy=true;st.waiting=true;st.activity='Connecting…';st.note='';st.scroll=null;
   toggleSettings(false);
-  tell('send',{id:active,text:draft.value,model:st.model,effort:st.effort});strip();controls();
+  tell('send',{id:active,text:draft.value,model:st.model,effort:st.effort,reviewer:st.reviewer,paths:st.files.map(f=>f.path)});strip();controls();
 };
 window.addEventListener('message',e=>{
   const m=e.data,id=m.id;
@@ -257,6 +298,15 @@ window.addEventListener('message',e=>{
     return;
   }
   const st=item(id),shown=id===active&&!picker;
+  if(m.type==='attachments'){st.files=m.files;if(shown)chips(st);return}
+  if(m.type==='voice'){
+    st.listening=!!m.listening;
+    if(st.listening&&!shown){tell('cancelVoice',{id});return}
+    if(m.text)st.draft+=(st.draft&&!/\s$/.test(st.draft)?' ':'')+m.text;
+    st.note=m.message||'';
+    if(shown){draft.value=st.draft;controls();draft.focus()}
+    return;
+  }
   if(m.type==='delta'){
     let live=st.live.get(m.item);
     if(!live){live={text:''};st.live.set(m.item,live)}
@@ -282,7 +332,7 @@ window.addEventListener('message',e=>{
     st.loading=false;st.readFailed=false;st.messages=m.messages;st.more=m.more;st.external=m.active;st.live.clear();
   }
   if(m.type==='sent'){
-    st.waiting=false;st.activity='Working…';st.pending={who:'You',text:m.text};st.messages.push(st.pending);
+    st.waiting=false;st.activity='Working…';st.pending={who:'You',text:[m.text,...(m.files||[]).map(f=>f.name)].join('\n')};st.messages.push(st.pending);
     if(st.draft===m.text)st.draft='';
     if(shown)draft.value=st.draft;
   }

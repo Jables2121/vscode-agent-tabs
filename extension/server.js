@@ -32,11 +32,15 @@ class Server {
       let msg;try{msg=JSON.parse(line)}catch{return}
       if(msg.method){
         if(msg.id!=null){
-          // Never approve requests to increase privileges from this view.
-          if(['item/commandExecution/requestApproval','item/fileChange/requestApproval'].includes(msg.method))
-            this.write({id:msg.id,result:{decision:'decline'}});
-          else this.write({id:msg.id,error:{code:-32601,message:'Unsupported in Saved Chats'}});
-          onEvent('local/declined',msg.params||{});
+          if(['item/commandExecution/requestApproval','item/fileChange/requestApproval'].includes(msg.method)){
+            // Never grant session-wide permissions. Only a native confirmation can accept.
+            Promise.resolve().then(()=>onEvent(msg.method,msg.params||{})).catch(()=>false).then(ok=>{
+              this.write({id:msg.id,result:{decision:ok===true?'accept':'decline'}});
+            });
+          }else{
+            this.write({id:msg.id,error:{code:-32601,message:'Unsupported in Saved Chats'}});
+            onEvent('local/declined',msg.params||{});
+          }
         }else onEvent(msg.method,msg.params||{});
         return;
       }

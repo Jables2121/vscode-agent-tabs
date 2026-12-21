@@ -3,8 +3,60 @@ const vscode=require('vscode');
 const fs=require('node:fs');
 const path=require('node:path');
 const {randomBytes}=require('node:crypto');
+const {execFile}=require('node:child_process');
+const speechScript=`
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Speech
+$engine=New-Object System.Speech.Recognition.SpeechRecognitionEngine
+try {
+  $engine.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
+  $engine.SetInputToDefaultAudioDevice()
+  $result=$engine.Recognize([TimeSpan]::FromSeconds(10))
+  if($result){[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($result.Text)))}
+} finally {$engine.Dispose()}
+`;
 const {Server,findBinary,list,history}=require('./server');
 function activate(ctx){
+  const attachments=new Map();
+  let recording;
+  function stopVoice(){
+    if(!recording)return;
+    const {child,id}=recording;recording=null;child.kill();post('voice',{id});
+  }
+  async function dictate(id){
+    checkLocal();
+    if(recording){stopVoice();return}
+    if(process.platform!=='win32')throw Error('Voice typing requires Windows.');
+    const owner=view;
+    if(await vscode.window.showInformationMessage('Dictate into “'+threads.get(id).title+'”?',
+      {modal:true,detail:'Windows will listen locally for one phrase, up to 30 seconds. Review the draft before sending.'},'Start dictation')!=='Start dictation')return;
+    if(recording||!owner?.visible||owner!==view||!threads.has(id))return;
+    checkLocal();
+    const exe=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+    const child=execFile(exe,['-NoProfile','-NonInteractive','-Command',speechScript],
+      {windowsHide:true,timeout:30000},(err,out)=>{
+        if(recording?.child!==child)return;
+        recording=null;
+        const text=err?'':Buffer.from(out.trim(),'base64').toString('utf8');
+        post('voice',{id,text,message:err?'Dictation stopped. Check Windows microphone permissions and speech language.':text?'':'No speech detected. Try again.'});
+      });
+    recording={child,id};post('voice',{id,listening:true});
+  }
+  async function attach(id,folder){
+    checkLocal();
+    const t=threads.get(id);
+    if(!inProject(t.cwd)||running.has(id))return;
+    const picks=await vscode.window.showOpenDialog({defaultUri:vscode.Uri.file(t.cwd),canSelectFiles:!folder,
+      canSelectFolders:folder,canSelectMany:true,openLabel:folder?'Add folders':'Add files'});
+    if(!picks?.length)return;
+    const entries=attachments.get(id)||new Map();
+    for(const uri of picks){
+      if(uri.scheme!=='file')throw Error('Choose local files or folders.');
+      const file=uri.fsPath;
+      entries.set(file,{path:file,name:path.basename(file)||file,folder,image:!folder&&/\.(png|jpe?g|webp)$/i.test(file)});
+    }
+    attachments.set(id,entries);post('attachments',{id,files:[...entries.values()]});
+  }
   let models=[],optionsEpoch=0;
   function usage(snapshot){
     const week=[snapshot?.primary,snapshot?.secondary].find(w=>w?.windowDurationMins===10080);
@@ -20,7 +72,7 @@ function activate(ctx){
     s.call('model/list',{includeHidden:false,limit:100}).then(r=>{
       if(!current())return;
       models=r.data.filter(x=>!x.hidden&&x.model).map(x=>({
-        id:x.model,name:x.displayName||x.model,default:x.defaultReasoningEffort,
+        id:x.model,name:x.displayName||x.model,default:x.defaultReasoningEffort,isDefault:x.isDefault,
         efforts:(x.supportedReasoningEfforts||[]).map(e=>e.reasoningEffort)
       }));
       post('models',{models});
@@ -77,9 +129,23 @@ function activate(ctx){
     const id=p.threadId;
     const task=running.get(id);
     if(!task)return;
+    if(method==='item/commandExecution/requestApproval'||method==='item/fileChange/requestApproval'){
+      if(task.turnId&&task.turnId!==p.turnId)return false;
+      const t=threads.get(id),command=method.startsWith('item/command');
+      if(!t||!inProject(t.cwd)||!vscode.workspace.isTrusted)return false;
+      const action=command?p.command||p.networkApprovalContext?.host:p.grantRoot||task.changes?.get(p.itemId);
+      if(!action){post('notice',{id,text:'Missing approval details. Request declined. Review in Codex.'});return false}
+      return vscode.window.showWarningMessage((command?'Allow command':'Allow file changes')+' for “'+t.title+'”?',
+        {modal:true,detail:[p.cwd||t.cwd,p.reason,p.networkApprovalContext?.host,action].filter(Boolean).join('\n\n')},'Allow once')
+        .then(answer=>answer==='Allow once'&&running.get(id)===task&&vscode.workspace.isTrusted&&inProject(t.cwd));
+    }
     if(method==='turn/started'){task.turnId=p.turn.id;post('activity',{id,text:'Working…'})}
     if(method==='item/agentMessage/delta')post('delta',{id,item:p.itemId,text:p.delta});
     if(method==='item/started'){
+      if(p.item?.type==='fileChange'){
+        task.changes??=new Map();
+        task.changes.set(p.item.id,p.item.changes?.map(c=>c.path).join('\n'));
+      }
       const label={commandExecution:'Running a command…',fileChange:'Editing files…',webSearch:'Searching…',agentMessage:'Responding…',mcpToolCall:'Using a tool…'}[p.item?.type];
       if(label)post('activity',{id,text:label});
     }
@@ -90,7 +156,7 @@ function activate(ctx){
       read(id).catch(e=>fail(e,id));refresh(false).catch(e=>fail(e));
     }
   }
-  async function send(id,text,model,effort){
+  async function send(id,text,model,effort,reviewer,paths=[]){
     checkLocal();
     const t=threads.get(id);
     if(!t||running.has(id)||!text?.trim())return;
@@ -99,6 +165,20 @@ function activate(ctx){
       if(!inProject(t.cwd))throw Error('Open the original folder to reply. This tab is available for reading.');
       const s=await ensure();
       const overrides={};
+      if(reviewer){
+        if(!['user','auto_review'].includes(reviewer))throw Error('Unsupported approval mode.');
+        overrides.approvalsReviewer=reviewer;
+        overrides.approvalPolicy='on-request';
+      }
+      const files=paths.map(file=>attachments.get(id)?.get(file));
+      for(const file of files){
+        if(!file)throw Error('Remove missing attachments and try again.');
+        const stat=await fs.promises.stat(file.path);
+        if(!(file.folder?stat.isDirectory():stat.isFile()))throw Error('Attachment type changed. Select it again.');
+      }
+      const refs=files.filter(x=>!x.image).map(x=>JSON.stringify(x.path));
+      const prompt=refs.length?text+'\n\nReferenced files and folders:\n'+refs.join('\n'):text;
+      const input=[{type:'text',text:prompt,text_elements:[]},...files.filter(x=>x.image).map(x=>({type:'localImage',path:x.path}))];
       if(model||effort){
         const choice=models.find(x=>x.id===model);
         if(!choice||(effort&&!choice.efforts.includes(effort)))throw Error('Model or reasoning level unavailable. Refresh and choose again.');
@@ -116,8 +196,10 @@ function activate(ctx){
           throw Error('The session did not resume with the expected folder, OpenAI provider and sandbox. Continue in the official Codex view.');
         loaded.add(id);
       }
-      post('sent',{id,text});
-      const reply=await s.call('turn/start',{threadId:id,...overrides,input:[{type:'text',text,text_elements:[]}]});
+      post('sent',{id,text,files});
+      const reply=await s.call('turn/start',{threadId:id,...overrides,input});
+      for(const file of files)attachments.get(id)?.delete(file.path);
+      post('attachments',{id,files:[...(attachments.get(id)?.values()||[])]});
       task.turnId=reply.turn.id;
     }catch(e){
       running.delete(id);post('rejected',{id,text,message:e.message});loaded.delete(id);
@@ -133,7 +215,11 @@ function activate(ctx){
     if(!threads.has(id))return;
     switch(m.type){
       case 'read':return read(id,m.more);
-      case 'send':if(typeof m.text==='string')return send(id,m.text,m.model,m.effort);break;
+      case 'send':if(typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths);break;
+      case 'attach':return attach(id,m.folder===true);
+      case 'remove':attachments.get(id)?.delete(m.path);break;
+      case 'voice':return dictate(id);
+      case 'cancelVoice':if(recording?.id===id)stopVoice();break;
       case 'file':{
         checkLocal();
         const cwd=threads.get(id).cwd;
@@ -158,7 +244,7 @@ function activate(ctx){
       }
     }
   }
-  function dispose(){const s=connection;connection=undefined;s?.dispose();loaded.clear();running.clear()}
+  function dispose(){stopVoice();const s=connection;connection=undefined;s?.dispose();loaded.clear();running.clear()}
   ctx.subscriptions.push(
     {dispose},
     vscode.commands.registerCommand('savedChatTabs.show',()=>vscode.commands.executeCommand('savedChatTabs.panel.focus')),
@@ -170,7 +256,8 @@ function activate(ctx){
         const resource=name=>fs.readFileSync(path.join(ctx.extensionPath,name),'utf8');
         const nonce=randomBytes(18).toString('hex');
         const listener=w.onDidReceiveMessage(m=>handle(m).catch(e=>fail(e,m.id)));
-        v.onDidDispose(()=>{listener.dispose();if(view===v)view=undefined});
+        v.onDidChangeVisibility?.(()=>{if(!v.visible&&view===v)stopVoice()});
+        v.onDidDispose(()=>{listener.dispose();if(view===v){stopVoice();attachments.clear();view=undefined}});
         w.html=resource('panel.html').replaceAll('NONCE',nonce).replace('/*CSS*/',()=>resource('style.css')).replace('/*JS*/',()=>resource('marked.min.js')+'\n;'+resource('panel.js'));
       }
     },{webviewOptions:{retainContextWhenHidden:true}})

@@ -19,11 +19,27 @@
 </section>
 <div id="weekly" role="status"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3a9 9 0 1 1-9 9M3 3l9 9"/><circle cx="12" cy="12" r="3"/></svg>Weekly <span id="remaining">Checking usage…</span><span id="reset"></span></div>
 <div id="composer" hidden>
+<div id="files"></div>
 <textarea rows="2" id="draft" aria-label="Message to Codex" placeholder="Continue this chat…"></textarea>
-<footer><small id="status"></small><button id="choice" aria-expanded="false" aria-controls="settings">Chat default</button><button id="send" aria-label="Send">↑</button></footer>
-<div id="settings" hidden>
+<small id="status" role="status"></small>
+<footer>
+<button id="add" aria-label="Add files or folders" title="Add files or folders" aria-expanded="false" aria-controls="adding">+</button>
+<button id="approval" aria-expanded="false" aria-controls="approvals">Approvals</button>
+<button id="choice" aria-expanded="false" aria-controls="settings">Chat default</button>
+<button id="mic" title="Dictate with Windows" aria-label="Dictate with Windows" aria-pressed="false">
+<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="8" y="2" width="8" height="13" rx="4"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg></button>
+<button id="send" aria-label="Send">↑</button></footer>
+<div id="adding" class="popup" hidden>
+<button id="addFiles">Add files or images</button><button id="addFolders">Add folders</button>
+</div>
+<div id="approvals" class="popup" hidden>
+<strong>How should Codex actions be approved?</strong>
+<button id="ask">Ask for approval<small>Review requests yourself</small></button>
+<button id="auto">Approve for me<small>Codex reviews requests and may ask you</small></button>
+</div>
+<div id="settings" class="popup" hidden>
 <label>Model<select id="model"></select></label>
-<label id="reason">Reasoning<select id="effort"></select></label>
+<div id="reason">Reasoning<div id="effort" role="group" aria-label="Reasoning level"></div></div>
 </div>
 </div>
 <script nonce="NONCE">/*JS*/</script></body></html>
