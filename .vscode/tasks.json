@@ -1,0 +1,14 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Agent Tabs - Test and package",
+      "type": "process",
+      "command": "${execPath}",
+      "args": ["${workspaceFolder}/build.cjs"],
+      "options": { "cwd": "${workspaceFolder}", "env": {"ELECTRON_RUN_AS_NODE": "1"} },
+      "group": {"kind": "build", "isDefault": true},
+      "problemMatcher": []
+    }
+  ]
+}

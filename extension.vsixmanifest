@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
+<Metadata>
+<Identity Language="en-US" Id="saved-chat-tabs" Version="{{VERSION}}" Publisher="local-tools-jb"/>
+<DisplayName>Agent Tabs</DisplayName>
+<Description xml:space="preserve">Local Codex conversations in independent right sidebar tabs. Search, pin and resume saved chats.</Description>
+<Categories>Other</Categories>
+<GalleryFlags>Public</GalleryFlags>
+<Properties>
+<Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.106.0"/>
+<Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value="ui"/>
+<Property Id="Microsoft.VisualStudio.Code.ExecutesCode" Value="true"/>
+<Property Id="Microsoft.VisualStudio.Services.Content.Pricing" Value="Free"/>
+</Properties>
+<License>extension/LICENSE.txt</License>
+</Metadata>
+<Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation>
+<Dependencies/>
+<Assets>
+<Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/>
+<Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true"/>
+<Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE.txt" Addressable="true"/>
+</Assets>
+</PackageManifest>
