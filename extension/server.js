@@ -91,14 +91,60 @@ async function list(server){
   }while(found.size<2000 && seen.size<50);
   return [...found.values()].sort((a,b)=>b.updated-a.updated);
 }
+function recordEdit(files,c){
+  if(!c.path)return;
+  const target=c.kind?.move_path||c.path;
+  const file=files.get(c.path)||files.get(target)||{path:target,added:0,removed:0,patch:'',missing:false};
+  if(target!==c.path)files.delete(c.path);
+  file.path=target;files.set(target,file);
+  const diff=c.diff?.replace(/\r\n/g,'\n');
+  if(!diff){file.missing=true;return}
+  const lines=diff.split('\n');
+  if(lines.at(-1)==='')lines.pop();
+  const unified=lines.some(line=>/^@@ -\d/.test(line));
+  const raw=!unified&&['add','delete'].includes(c.kind?.type);
+  let hunk=!unified,found=false;
+  for(let i=0;i<lines.length;i++){
+    if(raw)lines[i]=(c.kind.type==='add'?'+':'-')+lines[i];
+    const line=lines[i];
+    if(!raw&&line.startsWith('@@')){hunk=true;continue}
+    if(!hunk)continue;
+    if(!raw&&!unified&&((line.startsWith('--- ')&&lines[i+1]?.startsWith('+++ '))||
+      (line.startsWith('+++ ')&&lines[i-1]?.startsWith('--- '))))continue;
+    if(line.startsWith('+')){file.added++;found=true}
+    if(line.startsWith('-')){file.removed++;found=true}
+  }
+  if(!found)file.missing=true;
+  if(!file.truncated){
+    const patch=file.patch+(file.patch?'\n\n':'')+lines.join('\n');
+    file.truncated=patch.length>100000;
+    file.patch=patch.slice(0,100000);
+  }
+}
 function messages(turns){
   const rows=[];
   for(const t of turns){
+    const steps=[],files=new Map(),answers=[];
     for(const x of t.items||[]){
       if(x.type==='userMessage')rows.push({who:'You',text:x.content.map(y=>y.text||y.name||'['+y.type+']').join('\n')});
-      if(x.type==='agentMessage'&&x.text)rows.push({who:x.phase==='commentary'?'Progress':'Codex',text:x.text});
-      if(x.type==='fileChange')rows.push({who:'Changes',text:(x.changes||[]).map(c=>c.path).join('\n')});
+      if(x.type==='agentMessage'&&x.text){
+        if(x.phase==='commentary')steps.push({text:x.text});
+        else answers.push({who:'Codex',text:x.text});
+      }
+      if(x.type==='commandExecution')steps.push({label:x.status==='failed'?'Command failed':'Ran a command'});
+      if(x.type==='webSearch')steps.push({label:'Searched the web'});
+      if(x.type==='mcpToolCall')steps.push({label:'Used '+(x.tool||'a tool')});
+      if(x.type==='fileChange'&&x.changes?.length){
+        const applied=!x.status||x.status==='completed';
+        steps.push({label:(applied?'Edited ':x.status==='inProgress'?'Editing ':'Edit '+x.status+' · ')+
+          x.changes.map(c=>c.path?.split(/[\\/]/).pop()).join(', ')});
+        if(applied)for(const c of x.changes)recordEdit(files,c);
+      }
     }
+    const duration=t.durationMs??(Number.isFinite(t.startedAt)&&Number.isFinite(t.completedAt)?(t.completedAt-t.startedAt)*1000:null);
+    if(steps.length)rows.push({who:'Work',steps,duration,active:t.status==='inProgress'});
+    rows.push(...answers);
+    if(files.size)rows.push({who:'Changes',files:[...files.values()]});
     if(t.error?.message)rows.push({who:'Error',text:t.error.message});
   }
   return rows;

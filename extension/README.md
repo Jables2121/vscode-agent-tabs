@@ -13,6 +13,8 @@ Saved Chat Tabs lets you read chats across workspaces. To keep commands and edit
 
 ## Scope
 
+- Completed turns group progress under **Worked for** when timing is available, or **Work details** otherwise. Expand the row to see progress and tool activity. The edited-files card lists recorded patches after the answer. Select a file or **View changes** for read-only previews. Counts sum recorded edits, including repeated edits to a file. They can differ from a final Git diff. Missing counts display as a dash.
+
 - The list comes from the local Codex app server. It requests non-archived interactive threads for the current account, hides subagent and Guardian entries, and shows up to about 2,000 recent chats across folders. **This workspace** narrows the list. Only chats returned by the local server are available. There is no Claude integration.
 - Reading a tab fetches the last 20 turns. **Load earlier messages** expands the view up to 300 turns. Codex replies support Markdown headings, lists, tables, links, quotes and code blocks. Remote images and embedded HTML stay inactive. Use the official extension for the full tools, attachments and approval controls.
 - **Weekly** shows the remaining percentage and local reset date for the seven-day Codex limit when available. Refresh to check again.

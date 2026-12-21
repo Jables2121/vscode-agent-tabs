@@ -72,7 +72,31 @@ article.error,#error{color:var(--vscode-errorForeground,#ff8f99)}
 .tag{display:block;font-size:.88em;color:var(--dim);font-weight:600;margin-bottom:4px}
 pre,code{font-family:var(--vscode-editor-font-family,monospace);font-size:.97em;background:var(--vscode-textCodeBlock-background,var(--box));border-radius:4px}
 pre{overflow-x:auto;padding:10px 12px;line-height:1.5;white-space:pre;margin:7px 0}
-code{padding:1px 3px}
+code{padding:1px 5px;background:color-mix(in srgb,var(--text) 10%,transparent);color:inherit;font-size:.91em;border-radius:5px}
+.work,.edits{max-width:780px;margin:16px auto}
+.work{color:var(--dim)}
+.work summary{cursor:pointer;list-style:none;width:fit-content;padding:4px 0}
+.work summary:hover{color:var(--text)}
+.work summary::after{content:'›';display:inline-block;margin-left:9px;font-size:16px;line-height:1}
+.work[open] summary::after{transform:rotate(90deg)}
+.steps{border-left:1px solid var(--border);padding-left:13px;margin:8px 0 12px 4px;font-size:.95em}
+.steps p{margin:8px 0}
+.action{margin:5px 0;font-size:.94em}
+.edits{border:1px solid color-mix(in srgb,var(--text) 14%,transparent);border-radius:11px;overflow:hidden;font-size:.95em}
+.editHead,.editToggle,.counts{display:flex;align-items:center;gap:10px}
+.editHead{padding:13px;border-bottom:1px solid color-mix(in srgb,var(--text) 12%,transparent);gap:13px}
+.editIcon{border:1px solid currentColor;color:var(--dim);border-radius:4px;text-align:center;width:18px;line-height:16px;margin:0 5px}
+.editInfo{flex:1}
+.editInfo strong{font-weight:600}
+.counts{gap:5px;font-variant-numeric:tabular-nums;font-size:.96em}
+.plus{color:var(--vscode-gitDecoration-addedResourceForeground,#58b878)}
+.minus{color:var(--vscode-gitDecoration-deletedResourceForeground,#ec6375)}
+.viewEdits{background:var(--box);border:1px solid var(--border);border-radius:9px;font-size:.95em}
+.editToggle,.moreEdits{width:100%;padding:9px 12px;text-align:left}
+.editName{flex:1;overflow:hidden;text-overflow:ellipsis;direction:rtl;unicode-bidi:plaintext}
+.moreEdits{border-top:1px solid color-mix(in srgb,var(--text) 12%,transparent);border-radius:0}
+.patch{max-height:38vh;overflow:auto;margin:0;border-radius:0;font-size:.94em}
+@media(max-width:320px){.editIcon{display:none}.editHead{gap:5px;padding:9px}}
 #notice,#error{padding:7px 12px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:30vh;overflow:auto}
 #weekly{display:flex;flex:none;align-items:center;gap:7px;margin:4px 21px -16px;padding:10px 14px 26px;background:var(--box);border-radius:17px 17px 0 0;font-size:12px}
 #remaining{margin-left:auto}

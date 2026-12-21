@@ -238,6 +238,78 @@ function format(box,text){
   }
   try{render(box,marked.lexer(String(text)))}catch{box.textContent=text}
 }
+function workRow(m){
+  const box=node('details','work');
+  let title=m.active?'Working…':'Work details';
+  if(!m.active&&Number.isFinite(m.duration)&&m.duration>=0){
+    const n=Math.round(m.duration/1000);
+    title='Worked for '+(n>=3600?Math.floor(n/3600)+'h ':'')+
+      (n>=60?Math.floor(n/60)%60+'m ':'')+(n===0?'<1':n%60)+'s';
+  }
+  box.append(node('summary','',title));
+  const body=node('div','steps');
+  for(const step of m.steps){
+    const row=node('div',step.label?'action':'comment',step.label);
+    if(step.text)format(row,step.text);
+    body.append(row);
+  }
+  box.append(body);log.append(box);
+}
+function editCard(files){
+  const card=node('div','edits'),head=node('div','editHead'),info=node('div','editInfo');
+  function counts(list){
+    const row=node('span','counts');
+    if(list.some(f=>f.missing)){row.textContent='—';row.title='Line counts unavailable';return row}
+    const sum=k=>list.reduce((n,f)=>n+f[k],0);
+    row.append(node('span','plus','+'+sum('added')),node('span','minus','−'+sum('removed')));
+    return row;
+  }
+  const amount=n=>n+(n===1?' file':' files');
+  info.append(node('strong','','Edited '+amount(files.length)),counts(files));
+  const paths=files.map(f=>f.path.replaceAll('\\','/').split('/'));
+  let prefix=0;
+  while(paths.every(p=>prefix<p.length-1&&p[prefix]===paths[0][prefix]))prefix++;
+  let all=false;
+  const entries=files.map((file,i)=>{
+    const block=node('div','editFile'),preview=node('pre','patch');
+    const name=node('span','editName',paths[i].slice(prefix).join('/'));
+    const toggle=button('',file.path,()=>{expand(preview.hidden);sync()},'editToggle');
+    toggle.append(name,counts([file]));
+    block.append(toggle,preview);
+    function expand(show){
+      toggle.setAttribute('aria-expanded',String(show));
+      preview.hidden=!show;
+      if(show&&!preview.textContent){
+        const lines=(file.patch||'No saved diff available.').split('\n');
+        for(const line of lines){
+          const cls=line.startsWith('+')?'plus':line.startsWith('-')?'minus':'';
+          preview.append(node('span',cls,line+'\n'));
+        }
+        if(file.truncated)preview.append(node('span','', 'Preview truncated.'));
+      }
+    }
+    expand(false);return {block,preview,expand};
+  });
+  const view=button('','Toggle all recorded diffs',()=>{
+    const show=entries.some(e=>e.preview.hidden);
+    if(show)all=true;
+    for(const entry of entries)entry.expand(show);
+    sync();
+  },'viewEdits');
+  const more=button('','Toggle file list',()=>{all=!all;sync()},'moreEdits');
+  function sync(){
+    for(const [i,e] of entries.entries()){
+      e.block.hidden=i>=3&&!all;if(e.block.hidden)e.expand(false);
+    }
+    view.disabled=!files.some(f=>f.patch);
+    view.textContent=entries.every(e=>!e.preview.hidden)?'Hide changes':'View changes';
+    more.hidden=files.length<=3;
+    more.textContent=all?'Show fewer files  ⌃':'Show '+amount(files.length-3).replace(' ',' more ')+'  ⌄';
+    more.setAttribute('aria-expanded',String(all));
+  }
+  head.append(node('span','editIcon','±'),info,view);
+  card.append(head,...entries.map(e=>e.block),more);sync();log.append(card);
+}
 function article(who,text){
   const box=node('article',who.toLowerCase());
   if(!['You','Codex'].includes(who))box.append(node('span','tag',who));
@@ -252,7 +324,11 @@ function transcript(){
     st.oldHeight=log.scrollHeight;request(active,true);
   }));
   if(st.messages===null)log.append(node('p','sub',st.note?'Unable to load messages.':'Loading conversation…'));
-  for(const m of st.messages||[])article(m.who,m.text);
+  for(const m of st.messages||[]){
+    if(m.who==='Work')workRow(m);
+    else if(m.who==='Changes'&&m.files?.length)editCard(m.files);
+    else article(m.who,m.text);
+  }
   for(const live of st.live.values())live.box=article('Codex',live.text);
   log.scrollTop=st.scroll??log.scrollHeight;
   if(st.oldHeight){log.scrollTop=log.scrollHeight-st.oldHeight;delete st.oldHeight}
