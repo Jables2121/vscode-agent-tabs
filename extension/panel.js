@@ -530,8 +530,8 @@ function controls(){
   el('official').disabled=st.busy;
   showReview(st);
   showQuestions(st);
-  contextLabel.textContent=st.context||'';
-  contextLabel.title=st.tokens||'';
+  contextLabel.textContent=st.context||'Context —';
+  contextLabel.title=st.tokens||'Waiting for Codex to report context usage for this chat.';
   el('plan').hidden=st.mode!=='plan';
   el('togglePlan').textContent=st.mode==='plan'?'Exit plan mode':'Plan mode';
   el('togglePlan').disabled=el('plan').disabled=el('forkChat').disabled=st.busy;
@@ -1130,7 +1130,7 @@ window.addEventListener('message',e=>{
   const st=item(id),shown=id===active&&!picker;
   if(m.type==='context'){
     st.context='Context '+Math.round(100*m.used/m.limit)+'%';
-    st.tokens=m.used.toLocaleString()+' / '+m.limit.toLocaleString()+' tokens used';
+    st.tokens=m.used.toLocaleString()+' / '+m.limit.toLocaleString()+' tokens used'+(m.at?' · Last reported '+new Date(m.at).toLocaleString():'');
     if(shown){contextLabel.textContent=st.context;contextLabel.title=st.tokens}return;
   }
   if(m.type==='question'||m.type==='answered'){

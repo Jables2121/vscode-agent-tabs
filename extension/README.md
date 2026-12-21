@@ -30,7 +30,7 @@ Saved Chat Tabs lets you read chats across workspaces. To keep commands and edit
 - **＋** in the tab strip starts a Codex chat in an open folder. Send the first message before reloading to ensure Codex saves it. **Fork chat** in the tab menu or composer creates an independent conversation from an idle chat in the workspace.
 - **⚙** sets workspace defaults for model, reasoning and approval mode. Explicit tab choices take priority. Choose grouping by working folder or by the text before the first colon, such as GIT or FEAT. Search expands matching groups. Automatic refresh checks for changes every minute while the sidebar is visible and idle.
 - Scroll over the tab strip to move sideways. Right-click to close other tabs or tabs to the right. Bulk closing preserves busy and pinned tabs by default. **Ctrl+Shift+T** with focus in Saved Chats reopens a closed tab in this session. The same action is on the tab menu.
-- Tab indicators show drafts (✎), working (◌), questions (?), approvals (⚠), completed (✓), stopped (■) and failed (✕). Context shows the last reported token usage as a share of the model window for this session. Hover over it for counts.
+- Tab indicators show drafts (✎), working (◌), questions (?), approvals (⚠), completed (✓), stopped (■) and failed (✕). **Context** beside Weekly shows the last reported percentage used per chat. Hover for counts and time. The extension saves counts and timestamps locally across reloads. It can recover an older reading from the last 1 MB of the local Codex session log identified by the server. A dash means no reading is available yet.
 
 ### Working with Codex
 

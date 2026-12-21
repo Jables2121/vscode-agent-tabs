@@ -26,7 +26,43 @@ function sameFolder(a,b){
   const left=localPath(a),right=localPath(b);
   return !!left&&!!right&&path.relative(left,right)==='';
 }
+function validUsage(value){
+  return Number.isSafeInteger(value?.used)&&value.used>=0&&Number.isSafeInteger(value.limit)&&value.limit>0;
+}
+// Read only the end of the server-identified local rollout. Never resume a chat for usage.
+async function savedUsage(thread,home=process.env.CODEX_HOME||path.join(require('node:os').homedir(),'.codex')){
+  const file=localPath(thread.path);
+  if(!file||!/^[a-f0-9-]{36}$/i.test(thread.id)||!path.basename(file).endsWith('-'+thread.id+'.jsonl'))return;
+  const root=path.join(home,'sessions');
+  const inside=(dir,name)=>/^\d{4}\/\d{2}\/\d{2}\/rollout-[^/]+\.jsonl$/.test(path.relative(dir,name).replaceAll('\\','/'));
+  if(!inside(root,file)||/^[\\/]{2}/.test(file))return;
+  let handle;
+  try{
+    const real=await fs.promises.realpath(file);
+    if(!inside(await fs.promises.realpath(root),real)||path.basename(real)!==path.basename(file))return;
+    handle=await fs.promises.open(real,'r');
+    const stat=await handle.stat();
+    if(!stat.isFile())return;
+    const length=Math.min(stat.size,1024*1024),buf=Buffer.alloc(length);
+    const {bytesRead}=await handle.read(buf,0,length,stat.size-length);
+    const lines=buf.toString('utf8',0,bytesRead).split('\n');
+    for(let i=lines.length-1;i>=(length<stat.size?1:0);i--){
+      if(!lines[i].includes('"token_count"'))continue;
+      let event;
+      try{event=JSON.parse(lines[i])}catch{continue}
+      if(event.type!=='event_msg'||event.payload?.type!=='token_count')continue;
+      const info=event.payload.info;
+      const value={used:info?.last_token_usage?.total_tokens,limit:info?.model_context_window,at:Date.parse(event.timestamp)||stat.mtimeMs};
+      if(validUsage(value))return value;
+    }
+  }catch{}finally{await handle?.close().catch(()=>{})}
+}
 function activate(ctx){
+  const usageKey=id=>'context.'+id;
+  function reportUsage(id,value){
+    post('context',{id,...value});
+    void Promise.resolve(ctx.globalState.update(usageKey(id),value)).catch(()=>{});
+  }
   const attachments=new Map();
   const freshChats=new Map(),questions=new Map(),diffs=new Map();
   function answer(key,values){
@@ -438,12 +474,20 @@ function activate(ctx){
   }
   async function read(id,more=false){
     if(!threads.has(id)||running.has(id))return;
+    const cached=ctx.globalState.get(usageKey(id));
+    if(validUsage(cached))post('context',{id,...cached});
     if(freshChats.get(id)?.empty)return post('history',{id,messages:[],more:false,active:false});
     const n=Math.min(300,(limits.get(id)||20)+(more?30:0));limits.set(id,n);
     const s=await ensure(),t=threads.get(id);
     if(!t)return;
     const [data,current]=await Promise.all([history(s,id,n),actualFolder(s,t)]);
     if(!running.has(id)&&threads.get(id)===t){
+      if(!more&&(!cached||current.updatedAt*1000>cached.at)){
+        void savedUsage(current).then(value=>{
+          const latest=ctx.globalState.get(usageKey(id));
+          if(value&&!running.has(id)&&threads.has(id)&&(!latest||value.at>latest.at))reportUsage(id,value);
+        });
+      }
       const folder=folderInfo(t,localPath(current.cwd));
       Object.assign(t,folder);
       post('history',{id,...data,folder,marks:ctx.workspaceState.get('marks.'+id,[]),more:data.more&&n<300});
@@ -457,7 +501,7 @@ function activate(ctx){
     const id=p.threadId;
     if(method==='thread/tokenUsage/updated'){
       const used=p.tokenUsage?.last?.totalTokens,limit=p.tokenUsage?.modelContextWindow;
-      if(Number.isFinite(used)&&limit>0)post('context',{id,used,limit});
+      if(threads.has(id)&&validUsage({used,limit}))reportUsage(id,{used,limit,at:Date.now()});
       return;
     }
     const task=running.get(id);
@@ -896,4 +940,4 @@ function activate(ctx){
   // Focusing a view can itself wait for activation to finish.
   void checkDestination();
 }
-module.exports={activate};
+module.exports={activate,savedUsage};
