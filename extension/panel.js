@@ -81,7 +81,8 @@ function button(label,title,act,cls=''){
   const b=node('button',cls,label);b.title=title;b.setAttribute('aria-label',title);
   b.onclick=act;return b;
 }
-function save(){tell('layout',{tabs,pins,active})}
+const sort=el('sort'),titles=new Intl.Collator(undefined,{sensitivity:'base',numeric:true});
+function save(){tell('layout',{tabs,pins,active,sort:sort.value})}
 function banner(s){el('error').textContent=s;el('error').hidden=!s}
 function storeScroll(){
   if(active&&!picker){
@@ -127,10 +128,12 @@ function results(){
   const area=el('results');area.replaceChildren();
   const q=el('search').value.trim().toLowerCase();
   const filtered=[...chats.values()].filter(t=>(el('scope').value==='all'||t.local)&&(t.title+' '+t.cwd).toLowerCase().includes(q));
+  const alphabetical=sort.value==='title';
+  if(alphabetical)filtered.sort((a,b)=>titles.compare(a.title,b.title));
   for(const pinned of [true,false]){
     const group=filtered.filter(t=>pins.includes(t.id)===pinned);
     if(!group.length)continue;
-    area.append(node('div','group',(pinned?'Pinned':'Recent')+'  ·  '+group.length));
+    area.append(node('div','group',(pinned?'Pinned':alphabetical?'A–Z':'Recent')+'  ·  '+group.length));
     for(const t of group){
       const row=node('div','row'+(tabs.includes(t.id)?' open':''));
       const b=button('',t.title+' — '+t.cwd,()=>openTab(t.id),'entry');
@@ -343,6 +346,7 @@ function paint(){
 el('picker').onclick=()=>{storeScroll();picker=!picker||!active;paint();if(picker)el('search').focus()};
 el('refresh').onclick=()=>{banner('');tell('refresh')};
 el('scope').onchange=results;el('search').oninput=results;
+sort.onchange=()=>{results();el('results').scrollTop=0;save()};
 el('pin').onclick=()=>pin(active);
 el('official').onclick=()=>tell('official',{id:active});
 draft.oninput=()=>{item(active).draft=draft.value;controls()};
@@ -375,7 +379,11 @@ window.addEventListener('message',e=>{
   if(m.type==='list'){
     storeScroll();banner('');
     chats=new Map(m.items.map(t=>[t.id,t]));
-    if(!ready&&m.restore){({tabs=[],pins=[],active=null}=m.restore);picker=!active}
+    if(!ready){
+      const layout=m.restore||{};
+      ({tabs=[],pins=[],active=null}=layout);picker=!active;
+      sort.value=layout.sort==='recent'?'recent':'title';sort.disabled=false;
+    }
     ready=true;
     tabs=tabs.filter(k=>chats.has(k));pins=pins.filter(k=>chats.has(k));
     if(!tabs.includes(active)){active=tabs[0]||null;picker=!active||picker}

@@ -9,7 +9,11 @@
 <header><button id="picker">Chats</button><div id="tabs" aria-label="Open chats"></div><button id="refresh" title="Refresh saved chats" aria-label="Refresh saved chats">↻</button></header>
 <div id="error" role="alert" hidden></div>
 <section id="library">
-<div id="filters"><input type="search" id="search" placeholder="Search chats or folders" aria-label="Search chats or folders"><select id="scope" aria-label="Project filter"><option value="all">All folders</option><option value="local">This workspace</option></select></div>
+<div id="filters">
+<input type="search" id="search" placeholder="Search chats or folders" aria-label="Search chats or folders">
+<select id="scope" aria-label="Project filter"><option value="all">All folders</option><option value="local">This workspace</option></select>
+<select id="sort" aria-label="Sort chats" title="Sort chats" disabled><option value="title">A–Z</option><option value="recent">Recent</option></select>
+</div>
 <div id="results">Loading local conversations…</div>
 </section>
 <section id="conversation" hidden>

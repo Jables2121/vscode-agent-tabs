@@ -34,6 +34,7 @@ header{border-bottom:1px solid var(--border);padding:0 5px;flex:none;gap:4px}
 .tab button:first-child{flex:auto;padding-right:2px}
 .close,#refresh{color:var(--dim);font-size:17px}
 #filters{padding:12px 10px 4px;gap:6px}
+@media(max-width:410px){#filters{flex-wrap:wrap}#filters #search{flex:1 0 100%}#scope{flex:1}}
 input,select{background:var(--box);color:var(--vscode-input-foreground,var(--text));border:1px solid var(--border)}
 input{flex:1}
 #results{overflow:auto;padding:0 8px 16px}

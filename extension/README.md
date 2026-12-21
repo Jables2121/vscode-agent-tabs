@@ -9,6 +9,8 @@ Free, independent preview for desktop VS Code 1.106+ and the official OpenAI Cod
 3. Switch tabs by title. The star pins a conversation at the top of the list. Closing a tab leaves the original chat intact.
 4. Use the refresh arrow for changes made in the official extension. Use **Open in Codex** for the official interface. That shortcut depends on the installed extension's local URI handler.
 
+The chat list defaults to **A–Z** by title. Choose **Recent** beside the folder filter to sort by last activity. Saved Chats remembers the sort order per workspace. Pinned chats stay first, and sorting leaves open tabs in place.
+
 Saved Chat Tabs lets you read chats across workspaces. To keep commands and edits in the intended project, replies require the chat’s working folder to be inside one of the current workspace folders. **Open folder** opens the original local folder in a new VS Code window. Select the chat there to continue. If a turn is still running elsewhere, wait for it to finish and select **Retry**.
 
 ## Scope

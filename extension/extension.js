@@ -210,7 +210,8 @@ function activate(ctx){
     if(m.type==='ready'||m.type==='refresh')return refresh(m.type==='ready');
     if(m.type==='layout'){
       const valid=a=>Array.isArray(a)?[...new Set(a.filter(x=>threads.has(x)))]:[];
-      return ctx.workspaceState.update('layout',{tabs:valid(m.tabs),pins:valid(m.pins),active:threads.has(m.active)?m.active:null});
+      return ctx.workspaceState.update('layout',{tabs:valid(m.tabs),pins:valid(m.pins),active:threads.has(m.active)?m.active:null,
+        sort:m.sort==='recent'?'recent':'title'});
     }
     if(!threads.has(id))return;
     switch(m.type){
