@@ -280,7 +280,7 @@ function activate(ctx){
     if(method==='turn/completed'&&(!task.turnId||task.turnId===p.turn.id)){
       cancelReviews(id);
       running.delete(id);
-      post('done',{id,error:p.turn.error?.message});
+      post('done',{id,status:p.turn.status,error:p.turn.error?.message});
       read(id).catch(e=>fail(e,id));refresh(false).catch(e=>fail(e));
     }
   }
@@ -318,7 +318,7 @@ function activate(ctx){
       const verify=()=>{
         checkLocal();
         if(!task?.accepted||!turnId||task.turnId!==turnId||running.get(id)!==task||!s||s.dead||connection!==s)
-          throw Error('The turn ended or changed. Your draft is still here.');
+          throw Error('The turn ended or changed. Your follow-up is still queued.');
         const t=threads.get(id);
         if(!t||t.provider!=='openai'||!inProject(t.cwd)||!sameFolder(task.cwd,t.cwd))
           throw Error('The chat folder or provider changed. Refresh Saved Chats.');
@@ -339,7 +339,7 @@ function activate(ctx){
     if(moving.has(id))return post('rejected',{id,text,message:'Wait for the archive action to finish.'});
     const t=threads.get(id);
     if(running.has(id))return post('activity',{id,text:'Already working…'});
-    if(!t||(!text?.trim()&&!images?.length))return post('rejected',{id,text,message:'Refresh Saved Chats and check the message before sending.'});
+    if(!t||(!text?.trim()&&!images?.length&&!paths?.length))return post('rejected',{id,text,message:'Refresh Saved Chats and check the message before sending.'});
     const task={};running.set(id,task);
     let stage='Checking chat';
     try{

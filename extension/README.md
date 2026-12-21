@@ -17,7 +17,7 @@ Saved Chat Tabs lets you read chats across workspaces. To keep commands and edit
 
 ## Scope
 
-- While a turn started here is running, use **Steer** or **Enter** to send another instruction, including pasted images and selected files. **Shift+Enter** inserts a line break. The square button still stops the turn. Follow-ups target only the current turn and never start a new one automatically. If Codex rejects the request, the draft stays in the composer. Approval requests still require a separate decision.
+- While Codex works, typing or pasting an image changes Stop to a send arrow. **Enter** or the arrow queues a follow-up above Weekly. **Shift+Enter** inserts a line break. Choose **Steer** to deliver a row immediately into the running turn. Otherwise queued messages run one per successful turn in order, even when you switch tabs. Click the text to return a row to an empty composer, the up arrow to move it first, or the trash icon to remove it. Stop and errors pause pending rows for manual sending. Queues stay in memory until reload. Approval requests still require a separate decision.
 
 - Sent screenshots appear as right-aligned thumbnails. Click to preview, click the preview to zoom, and press Escape to close. Reopened chats can display images when Codex returns embedded image data. External URLs and local paths in saved messages are never loaded automatically.
 

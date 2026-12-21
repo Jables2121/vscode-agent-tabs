@@ -163,7 +163,15 @@ footer{padding-left:0;gap:2px}
 #settings label+label{margin-top:9px}
 #settings select{max-width:72%;border-radius:8px}
 @media(max-width:340px){#weekly{margin-inline:11px;gap:4px;font-size:11px;padding-inline:8px}#weekly svg{display:none}}
-#steer{border-radius:15px;background:var(--accent);color:var(--vscode-button-foreground,#fff);padding:5px 11px;margin:0 4px;font-size:12px}
-#steer:hover:not(:disabled){background:var(--vscode-button-hoverBackground,var(--accent))}
+#queue{overflow:auto;max-height:26vh;margin:4px 21px 0;padding:2px 7px;background:var(--box);border-radius:16px 16px 0 0;color:var(--dim);font-size:12px}
+#queue:not([hidden])+#weekly{margin-top:0;border-radius:0}
+.queued{display:flex;align-items:center;gap:4px;min-height:33px}
+.queued button{flex:none;padding:5px 7px;border-radius:7px}
+.queued .summary{flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.queued .summary::before{content:'↳';color:var(--dim);margin-right:9px}
+.queued .remove{width:27px;height:27px;position:relative}
+.queued .remove::before,.queued .remove::after{content:'';position:absolute;left:9px;top:10px;width:8px;height:9px;border:1px solid currentColor;border-radius:2px}
+.queued .remove::after{left:7px;top:7px;width:14px;height:1px;background:currentColor;border:0}
+@media(max-width:340px){#queue{margin-inline:11px}}
 #send:hover:not(:disabled){background:var(--vscode-button-hoverBackground,var(--accent))}
 #status{font-size:11px}
