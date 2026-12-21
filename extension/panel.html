@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-NONCE'; script-src 'nonce-NONCE';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'nonce-NONCE'; script-src 'nonce-NONCE';">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style nonce="NONCE">/*CSS*/</style>
 </head>
@@ -28,6 +28,7 @@
 </section>
 <div id="weekly" role="status"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3a9 9 0 1 1-9 9M3 3l9 9"/><circle cx="12" cy="12" r="3"/></svg>Weekly <span id="remaining">Checking usage…</span><span id="reset"></span></div>
 <div id="composer" hidden>
+<div id="previews" aria-label="Pasted screenshots"></div>
 <div id="files"></div>
 <textarea rows="2" id="draft" aria-label="Message to Codex" placeholder="Continue this chat…"></textarea>
 <small id="status" role="status"></small>

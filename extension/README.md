@@ -17,6 +17,8 @@ Saved Chat Tabs lets you read chats across workspaces. To keep commands and edit
 
 ## Scope
 
+- Paste screenshots into the message box with **Ctrl+V**. Click a thumbnail to remove it. PNG, JPEG and WebP images share a 20 MB limit per draft. They stay in memory until sent, removed or reloaded. You can send a screenshot by itself or with text.
+
 - Press **Enter** to send or **Shift+Enter** for a new line. Ctrl+Enter also sends. Saved Chats keeps the draft until Codex acknowledges the turn. If a request times out, check the conversation before retrying to avoid a duplicate.
 
 - On startup Saved Chats checks for an **Open folder** request before startup finishes. Only a matching request asks for sidebar focus. VS Code may briefly display its previous view while restoring the window. The official Codex extension can stay hidden in the sidebar, but keep it installed and enabled for its bundled executable.

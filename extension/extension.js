@@ -265,11 +265,11 @@ function activate(ctx){
       read(id).catch(e=>fail(e,id));refresh(false).catch(e=>fail(e));
     }
   }
-  async function send(id,text,model,effort,reviewer,paths=[]){
+  async function send(id,text,model,effort,reviewer,paths=[],images=[]){
     if(moving.has(id))return post('rejected',{id,text,message:'Wait for the archive action to finish.'});
     const t=threads.get(id);
     if(running.has(id))return post('activity',{id,text:'Already working…'});
-    if(!t||!text?.trim())return post('rejected',{id,text,message:'Refresh Saved Chats and check the message before sending.'});
+    if(!t||(!text?.trim()&&!images?.length))return post('rejected',{id,text,message:'Refresh Saved Chats and check the message before sending.'});
     const task={};running.set(id,task);
     let stage='Checking chat';
     try{
@@ -290,7 +290,17 @@ function activate(ctx){
       }
       const refs=files.filter(x=>!x.image).map(x=>JSON.stringify(x.path));
       const prompt=refs.length?text+'\n\nReferenced files and folders:\n'+refs.join('\n'):text;
-      const input=[{type:'text',text:prompt,text_elements:[]},...files.filter(x=>x.image).map(x=>({type:'localImage',path:x.path}))];
+      const input=prompt.trim()?[{type:'text',text:prompt,text_elements:[]}]:[];
+      for(const file of files)if(file.image)input.push({type:'localImage',path:file.path});
+      if(!Array.isArray(images))throw Error('Invalid pasted images.');
+      let bytes=0;
+      for(const url of images){
+        if(typeof url!=='string'||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(url))
+          throw Error('Invalid pasted image. Please paste it again.');
+        bytes+=Buffer.byteLength(url.slice(url.indexOf(',')+1),'base64');
+        if(bytes>20*1024*1024)throw Error('Pasted images exceed 20 MB.');
+        input.push({type:'image',url});
+      }
       if(model||effort){
         const choice=models.find(x=>x.id===model);
         if(!choice||(effort&&!choice.efforts.includes(effort)))throw Error('Model or reasoning level unavailable. Refresh and choose again.');
@@ -342,7 +352,7 @@ function activate(ctx){
       return ctx.workspaceState.update('layout',{tabs:valid(m.tabs),pins:valid(m.pins),active:threads.has(m.active)?m.active:null,
         sort:m.sort==='recent'?'recent':'title'});
     }
-    if(m.type==='send'&&typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths);
+    if(m.type==='send'&&typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths,m.images);
     if(!threads.has(id))return;
     switch(m.type){
       case 'read':return read(id,m.more);

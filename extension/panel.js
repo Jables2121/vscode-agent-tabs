@@ -22,6 +22,41 @@ for(const id of ['addFiles','addFolders']){
   el(id).onclick=()=>{menu();tell('attach',{id:active,folder:id==='addFolders'})};
 }
 el('mic').onclick=()=>{menu();tell(item(active).listening?'cancelVoice':'voice',{id:active})};
+function previews(st){
+  const area=el('previews');
+  area.replaceChildren();
+  for(const shot of st.images){
+    const remove=button('','Remove screenshot',()=>{
+      st.images=st.images.filter(x=>x!==shot);previews(st);controls();draft.focus();
+    },'shot');
+    const image=node('img','');image.alt='Pasted screenshot';image.src=shot.url;
+    remove.append(image,node('span','','×'));area.append(remove);
+  }
+}
+draft.onpaste=async e=>{
+  const files=Array.from(e.clipboardData?.files||[]).filter(f=>/^image\/(png|jpeg|webp)$/i.test(f.type));
+  if(!files.length)return;
+  e.preventDefault();
+  const id=active,st=item(id);
+  if(draft.disabled||st.busy||st.pasting)return;
+  if([...st.images,...files].reduce((sum,f)=>sum+f.size,0)>20*1024*1024){
+    st.note='Pasted images exceed 20 MB. Remove an image or paste a smaller screenshot.';controls();return;
+  }
+  st.pasting=true;controls();
+  try{
+    const shots=await Promise.all(files.map(file=>new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve({url:reader.result,size:file.size});
+      reader.onerror=reader.onabort=()=>reject(Error('Could not read the screenshot. Try pasting again.'));
+      reader.readAsDataURL(file);
+    })));
+    st.images.push(...shots);st.note='';
+  }catch(e){st.note=e.message}
+  finally{
+    st.pasting=false;
+    if(id===active&&!picker){previews(st);controls()}
+  }
+};
 function chips(st){
   const list=el('files');list.replaceChildren();
   for(const f of st.files){
@@ -69,7 +104,7 @@ model.onchange=()=>{
 document.onclick=e=>{if(!menus.some(([a,b])=>el(a).contains(e.target)||el(b).contains(e.target)))menu()};
 document.onkeydown=e=>{if(e.key==='Escape')menu()};
 function item(id){
-  if(!state.has(id))state.set(id,{draft:'',files:[],reviewer:'user',messages:null,live:new Map(),note:'',activity:'',busy:false,scroll:null});
+  if(!state.has(id))state.set(id,{draft:'',files:[],images:[],reviewer:'user',messages:null,live:new Map(),note:'',activity:'',busy:false,scroll:null});
   return state.get(id);
 }
 function node(tag,cls,text){
@@ -106,7 +141,7 @@ function closeTab(id){
   const idx=tabs.indexOf(id);tabs=tabs.filter(x=>x!==id);
   if(id===active){active=tabs[idx]||tabs.at(-1)||null;picker=!active||picker;if(active)request(active)}
   if(item(id).listening)tell('cancelVoice',{id});
-  if(!item(id).draft&&!item(id).files.length)state.delete(id);
+  if(!item(id).draft&&!item(id).files.length&&!item(id).images.length&&!item(id).pasting)state.delete(id);
   save();paint();
 }
 function pin(id){
@@ -192,7 +227,8 @@ function controls(){
   el('send').title=st.busy?'Stop':'Send (Enter) · Shift+Enter for a new line';
   el('send').setAttribute('aria-label',el('send').title);
   choice.disabled=st.busy||!models.length;
-  el('send').disabled=st.busy?st.waiting:st.listening||draft.disabled||!draft.value.trim();
+  el('send').disabled=st.busy?st.waiting:!!(st.pasting||st.listening||draft.disabled||(!draft.value.trim()&&!st.images.length));
+  for(const b of el('previews').children)b.disabled=st.busy;
   el('approval').textContent=st.reviewer==='auto_review'?'Approve for me':'Ask for approval';
   el('approval').title=el('approval').textContent;
   el('ask').setAttribute('aria-pressed',String(st.reviewer==='user'));
@@ -358,7 +394,7 @@ function paint(){
   toggleSettings(false);
   strip();el('library').hidden=!picker;el('conversation').hidden=el('composer').hidden=picker;
   if(picker){el('weekly').hidden=false;el('locked').hidden=true;results();return}
-  draft.value=item(active).draft;choices();controls();transcript();
+  draft.value=item(active).draft;previews(item(active));choices();controls();transcript();
 }
 el('picker').onclick=()=>{storeScroll();picker=!picker||!active;paint();if(picker)el('search').focus()};
 el('refresh').onclick=()=>{banner('');tell('refresh');if(picker&&inArchive())fetchArchive()};
@@ -375,10 +411,10 @@ draft.onkeydown=e=>{
 el('send').onclick=()=>{
   const st=item(active);
   if(st.busy){tell('stop',{id:active});return}
-  if(!draft.value.trim())return;
+  if(st.pasting||(!draft.value.trim()&&!st.images.length))return;
   st.busy=true;st.waiting=true;st.activity='Connecting…';st.note='';st.scroll=null;
   toggleSettings(false);
-  tell('send',{id:active,text:draft.value,model:st.model,effort:st.effort,reviewer:st.reviewer,paths:st.files.map(f=>f.path)});strip();controls();
+  tell('send',{id:active,text:draft.value,model:st.model,effort:st.effort,reviewer:st.reviewer,paths:st.files.map(f=>f.path),images:st.images.map(x=>x.url)});strip();controls();
 };
 window.addEventListener('message',e=>{
   const m=e.data,id=m.id;
@@ -475,6 +511,10 @@ window.addEventListener('message',e=>{
     st.loading=false;st.readFailed=false;st.messages=m.messages;st.more=m.more;st.external=m.active;st.live.clear();
   }
   if(m.type==='sent'){
+    if(st.images.length){
+      m.files=[...(m.files||[]),...st.images.map(()=>({name:'[image]'}))];
+      st.images=[];if(shown)previews(st);
+    }
     st.waiting=false;st.activity='Working…';st.pending={who:'You',text:[m.text,...(m.files||[]).map(f=>f.name)].join('\n')};st.messages.push(st.pending);
     if(st.draft===m.text)st.draft='';
     if(shown)draft.value=st.draft;

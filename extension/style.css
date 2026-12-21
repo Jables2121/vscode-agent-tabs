@@ -69,7 +69,13 @@ a,.file{display:inline;white-space:normal;overflow-wrap:anywhere;padding:0;text-
 a:hover,.file:hover{text-decoration:underline;background:none}
 .codeblock{background:var(--vscode-textCodeBlock-background,var(--box));border:1px solid var(--border);border-radius:10px;overflow:hidden;margin:10px 0}
 .language{color:var(--dim);padding:6px 12px;font-size:.9em;border-bottom:1px solid var(--border)}
-article.you{background:var(--box);border-radius:10px 10px 3px 10px;padding:9px 12px;margin-left:max(6%,calc(50% - 390px));width:fit-content;margin-right:max(0px,calc(50% - 390px))}
+article.you{background:var(--box);border-radius:20px;padding:10px 16px;width:fit-content;max-width:min(88%,686px);margin:40px max(0px,calc(50% - 390px)) 40px auto;text-align:left}
+article.you:first-child{margin-top:14px}
+#previews{display:flex;gap:8px;overflow-x:auto}
+#previews:not(:empty){padding:4px 4px 8px}
+.shot{position:relative;border:1px solid var(--border);border-radius:12px;overflow:hidden;padding:0;background:var(--bg)}
+.shot img{display:block;width:clamp(76px,20vw,120px);height:clamp(76px,16vh,120px);object-fit:contain}
+.shot span{position:absolute;top:4px;right:4px;background:#17171bcc;color:white;font-size:16px;width:22px;line-height:22px;border-radius:50%}
 article.progress,article.changes{font-size:.94em;color:var(--dim)}
 article.error,#error{color:var(--vscode-errorForeground,#ff8f99)}
 .tag{display:block;font-size:.88em;color:var(--dim);font-weight:600;margin-bottom:4px}
