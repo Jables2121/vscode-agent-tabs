@@ -33,7 +33,7 @@ class Server {
       if(msg.method){
         if(msg.id!=null){
           if(['item/commandExecution/requestApproval','item/fileChange/requestApproval'].includes(msg.method)){
-            // Never grant session-wide permissions. Only a native confirmation can accept.
+              // A single explicit decision applies only to this request.
             Promise.resolve().then(()=>onEvent(msg.method,msg.params||{})).catch(()=>false).then(ok=>{
               this.write({id:msg.id,result:{decision:ok===true?'accept':'decline'}});
             });

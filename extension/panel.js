@@ -15,8 +15,12 @@ function menu(open){
 }
 function toggleSettings(show){menu(show?'choice':null)}
 for(const [trigger,popup] of menus)el(trigger).onclick=()=>menu(el(popup).hidden?trigger:null);
+const autoReview=new Set();
 for(const [id,reviewer] of [['ask','user'],['auto','auto_review']]){
-  el(id).onclick=()=>{item(active).reviewer=reviewer;menu();controls()};
+  el(id).onclick=()=>{
+    if(reviewer==='auto_review')autoReview.add(active);else autoReview.delete(active);
+    item(active).reviewer=reviewer;menu();controls();save();
+  };
 }
 for(const id of ['addFiles','addFolders']){
   el(id).onclick=()=>{menu();tell('attach',{id:active,folder:id==='addFolders'})};
@@ -104,7 +108,7 @@ model.onchange=()=>{
 document.onclick=e=>{if(!menus.some(([a,b])=>el(a).contains(e.target)||el(b).contains(e.target)))menu()};
 document.onkeydown=e=>{if(e.key==='Escape')menu()};
 function item(id){
-  if(!state.has(id))state.set(id,{draft:'',files:[],images:[],reviewer:'user',messages:null,live:new Map(),note:'',activity:'',busy:false,scroll:null});
+  if(!state.has(id))state.set(id,{draft:'',files:[],images:[],reviews:[],reviewer:autoReview.has(id)?'auto_review':'user',messages:null,live:new Map(),note:'',activity:'',busy:false,scroll:null});
   return state.get(id);
 }
 function node(tag,cls,text){
@@ -117,7 +121,7 @@ function button(label,title,act,cls=''){
   b.onclick=act;return b;
 }
 const sort=el('sort'),titles=new Intl.Collator(undefined,{sensitivity:'base',numeric:true});
-function save(){tell('layout',{tabs,pins,active,sort:sort.value})}
+function save(){tell('layout',{tabs,pins,active,autoReview:[...autoReview],sort:sort.value})}
 function banner(s){el('error').textContent=s;el('error').hidden=!s}
 function storeScroll(){
   if(active&&!picker){
@@ -153,7 +157,7 @@ function strip(){
   for(const id of tabs){
     const t=chats.get(id),st=item(id);if(!t)continue;
     const box=node('div','tab'+(id===active&&!picker?' active':''));
-    const b=button((st.busy?'◌ ':st.unread?'● ':'')+t.title,t.title,()=>openTab(id));
+    const b=button((st.reviews.length?'⚠ ':st.busy?'◌ ':st.unread?'● ':'')+t.title,t.title,()=>openTab(id));
     const close=button('×','Close '+t.title,()=>closeTab(id),'close');close.disabled=st.busy;
     box.append(b,close);bar.append(box);
     if(id===active&&!picker)box.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -198,12 +202,36 @@ function results(){
   }
   if(!filtered.length)area.append(node('p','sub',source.length?'No matching chats.':archived?'No archived chats.':'No local Codex chats found. Refresh after opening a chat in Codex.'));
 }
+function showReview(st){
+  const r=st.reviews[0],box=el('review');
+  box.hidden=!r;
+  if(!r){box.requestKey=null;el('reviewAction').textContent='';return}
+  if(box.requestKey===r.key)return;
+  box.requestKey=r.key;
+  el('reviewTitle').textContent=(r.command?'Allow this command?':'Allow these file changes?')+
+    (st.reviews.length>1?' ('+st.reviews.length+' pending)':'');
+  el('reasonText').textContent=r.reason||'Review the requested action before continuing.';
+  el('reviewFolder').textContent=[r.cwd,r.host].filter(Boolean).join('\n');
+  el('reviewLabel').textContent=r.command?'Full command':'Affected files';
+  el('reviewAction').textContent=r.action;
+  el('reviewDetails').open=!r.command||!r.reason;
+  el('reviewBody').scrollTop=0;
+  for(const id of ['decline','allow']){
+    el(id).disabled=false;
+    el(id).onclick=()=>{
+      if(r.id!==active||st.reviews[0]!==r||picker)return;
+      el('decline').disabled=el('allow').disabled=true;
+      tell('decision',{id:r.id,key:r.key,allow:id==='allow'});
+    };
+  }
+}
 function controls(){
   if(!active||picker)return;
   const t=chats.get(active),st=item(active);
   el('folder').textContent=t.cwd;el('folder').title=t.cwd;
   el('pin').textContent=pins.includes(active)?'★ Pinned':'☆ Pin';
   el('official').disabled=st.busy;
+  showReview(st);
   const locked=!st.busy&&(!t.local||t.provider!=='openai'||!!st.external);
   el('locked').hidden=!locked;
   el('weekly').hidden=el('composer').hidden=locked;
@@ -471,10 +499,12 @@ window.addEventListener('message',e=>{
     if(!picker)choices();return;
   }
   if(m.type==='list'){
+    el('refresh').title='Refresh saved chats · v'+m.version;
     storeScroll();banner('');
     chats=new Map(m.items.map(t=>[t.id,t]));
     if(!ready){
       const layout=m.restore||{};
+        for(const k of layout.autoReview||[])if(chats.has(k))autoReview.add(k);
       ({tabs=[],pins=[],active=null}=layout);picker=!active;
       sort.value=layout.sort==='recent'?'recent':'title';sort.disabled=false;
     }
@@ -497,6 +527,11 @@ window.addEventListener('message',e=>{
     return;
   }
   const st=item(id),shown=id===active&&!picker;
+  if(m.type==='review'||m.type==='reviewClosed'){
+    if(m.type==='review')st.reviews.push(m);
+    else st.reviews=st.reviews.filter(r=>r.key!==m.key);
+    strip();if(shown)showReview(st);return;
+  }
   if(m.type==='attachments'){st.files=m.files;if(shown)chips(st);return}
   if(m.type==='voice'){
     st.listening=!!m.listening;

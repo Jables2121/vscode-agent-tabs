@@ -24,6 +24,15 @@
 <div id="meta"><span id="folder"></span><button id="pin"></button><button id="official" title="Open in the official Codex extension">Open in Codex ↗</button></div>
 <div id="log" tabindex="0" aria-label="Conversation"></div>
 <div id="notice" role="status" hidden></div>
+<div id="review" role="region" aria-label="Approval request" hidden>
+<div id="reviewBody">
+<strong id="reviewTitle"></strong>
+<div id="reasonText"></div>
+<small id="reviewFolder"></small>
+<details id="reviewDetails"><summary id="reviewLabel"></summary><pre id="reviewAction"></pre></details>
+</div>
+<div id="reviewButtons"><button id="decline">Decline</button><button id="allow">Allow once</button></div>
+</div>
 <div id="locked" hidden>
 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v3"/></svg>
 <div role="status"><strong id="lockTitle"></strong><span id="lockDetail"></span></div>

@@ -133,6 +133,19 @@ function activate(ctx){
   let archived=new Map(),archiveEpoch=0;
   const moving=new Set();
   const running=new Map(), loaded=new Map(),limits=new Map();
+  const reviews=new Map();
+  function finishReview(key,allow=false){
+    const r=reviews.get(key);
+    if(!r)return;
+    reviews.delete(key);
+    const valid=running.get(r.id)===r.task&&(!r.task.turnId||r.task.turnId===r.turnId)&&
+      vscode.workspace.isTrusted&&inProject(r.cwd)&&sameFolder(threads.get(r.id)?.cwd,r.cwd);
+    r.resolve(allow===true&&valid);
+    post('reviewClosed',{id:r.id,key});
+  }
+  function cancelReviews(id){
+    for(const [key,r] of reviews)if(id===undefined||r.id===id)finishReview(key);
+  }
   const folders=()=> (vscode.workspace.workspaceFolders||[]).filter(x=>x.uri.scheme==='file').map(x=>x.uri.fsPath);
   const post=(type,data={})=>view?.webview.postMessage({type,...data});
   const fail=(e,id)=>post('problem',{id,message:String(e.message||e).slice(0,500)});
@@ -153,7 +166,7 @@ function activate(ctx){
     const file=findBinary(vscode.extensions.getExtension('openai.chatgpt')?.extensionPath);
     const s=new Server(file,folders()[0],event,e=>{
       if(s!==connection)return;
-      connection=undefined;loaded.clear();running.clear();post('offline',{message:e.message});
+      cancelReviews();connection=undefined;loaded.clear();running.clear();post('offline',{message:e.message});
     });
     connection=s;
     connecting=s.init();
@@ -179,7 +192,7 @@ function activate(ctx){
     const chat=target&&threads.get(target.id);
     const selectId=chat?.local&&sameFolder(target.cwd,chat.cwd)?chat.id:undefined;
     const delivered=await post('list',{items:[...threads.values()],restore:restore?ctx.workspaceState.get('layout',{}):null,
-      running:[...running.keys()],selectId,missing:!!target&&!selectId});
+      running:[...running.keys()],selectId,missing:!!target&&!selectId,version:require('./package.json').version});
     if(delivered!==false&&view&&destination===target)destination=undefined;
   }
   async function loadArchive(){
@@ -244,9 +257,13 @@ function activate(ctx){
       if(!t||!inProject(t.cwd)||!vscode.workspace.isTrusted)return false;
       const action=command?p.command||p.networkApprovalContext?.host:p.grantRoot||task.changes?.get(p.itemId);
       if(!action){post('notice',{id,text:'Missing approval details. Request declined. Review in Codex.'});return false}
-      return vscode.window.showWarningMessage((command?'Allow command':'Allow file changes')+' for “'+t.title+'”?',
-        {modal:true,detail:[p.cwd||t.cwd,p.reason,p.networkApprovalContext?.host,action].filter(Boolean).join('\n\n')},'Allow once')
-        .then(answer=>answer==='Allow once'&&running.get(id)===task&&vscode.workspace.isTrusted&&inProject(t.cwd));
+      if(!view)return false;
+      const key=randomBytes(16).toString('hex');
+      return new Promise(resolve=>{
+        reviews.set(key,{id,task,turnId:p.turnId,cwd:t.cwd,resolve});
+        const request={id,key,command,reason:p.reason,action,cwd:p.cwd||t.cwd,host:p.networkApprovalContext?.host};
+        Promise.resolve(post('review',request)).then(ok=>{if(ok===false)finishReview(key)},()=>finishReview(key));
+      });
     }
     if(method==='turn/started'){task.turnId=p.turn.id;task.accept?.();post('activity',{id,text:'Working…'})}
     if(method==='item/agentMessage/delta')post('delta',{id,item:p.itemId,text:p.delta});
@@ -260,6 +277,7 @@ function activate(ctx){
     }
     if(method==='local/declined')post('notice',{id,text:'An additional permission or unsupported request was declined. Use the official Codex view for approvals.'});
     if(method==='turn/completed'&&(!task.turnId||task.turnId===p.turn.id)){
+      cancelReviews(id);
       running.delete(id);
       post('done',{id,error:p.turn.error?.message});
       read(id).catch(e=>fail(e,id));refresh(false).catch(e=>fail(e));
@@ -338,19 +356,23 @@ function activate(ctx){
       if(running.get(id)===task)task.accept?.();
     }catch(e){
       if(task.accepted)return;
-      if(running.get(id)===task)running.delete(id);
+      if(running.get(id)===task){cancelReviews(id);running.delete(id)}
       post('rejected',{id,text,message:stage+' failed · '+e.message});loaded.delete(id);
     }
   }
   async function handle(m){
     const id=m.id;
+    if(m.type==='decision'){
+      if(reviews.get(m.key)?.id===id)finishReview(m.key,m.allow);
+      return;
+    }
     if(m.type==='ready'||m.type==='refresh')return refresh(m.type==='ready');
     if(m.type==='archives')return loadArchive();
     if(m.type==='archive'||m.type==='restore')return moveChat(id,m.type==='restore');
     if(m.type==='layout'){
       const valid=a=>Array.isArray(a)?[...new Set(a.filter(x=>threads.has(x)))]:[];
       return ctx.workspaceState.update('layout',{tabs:valid(m.tabs),pins:valid(m.pins),active:threads.has(m.active)?m.active:null,
-        sort:m.sort==='recent'?'recent':'title'});
+          autoReview:valid(m.autoReview),sort:m.sort==='recent'?'recent':'title'});
     }
     if(m.type==='send'&&typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths,m.images);
     if(!threads.has(id))return;
@@ -380,6 +402,7 @@ function activate(ctx){
         break;
       }
       case 'stop':{
+        cancelReviews(id);
         const turnId=running.get(id)?.turnId;
         if(turnId)return (await ensure()).call('turn/interrupt',{threadId:id,turnId});
         throw Error('The turn has not started yet. Try Stop again when it starts.');
@@ -392,7 +415,7 @@ function activate(ctx){
       }
     }
   }
-  function dispose(){stopVoice();const s=connection;connection=undefined;s?.dispose();loaded.clear();running.clear()}
+  function dispose(){cancelReviews();stopVoice();const s=connection;connection=undefined;s?.dispose();loaded.clear();running.clear()}
   ctx.subscriptions.push(
     {dispose},
     vscode.window.onDidChangeWindowState(state=>{if(state.focused)checkDestination()}),
@@ -406,7 +429,7 @@ function activate(ctx){
         const nonce=randomBytes(18).toString('hex');
         const listener=w.onDidReceiveMessage(m=>handle(m).catch(e=>fail(e,m.id)));
         v.onDidChangeVisibility?.(()=>{if(!v.visible&&view===v)stopVoice()});
-        v.onDidDispose(()=>{listener.dispose();if(view===v){stopVoice();attachments.clear();view=undefined}});
+        v.onDidDispose(()=>{listener.dispose();if(view===v){cancelReviews();stopVoice();attachments.clear();view=undefined}});
         w.html=resource('panel.html').replaceAll('NONCE',nonce).replace('/*CSS*/',()=>resource('style.css')).replace('/*JS*/',()=>resource('marked.min.js')+'\n;'+resource('panel.js'));
       }
     },{webviewOptions:{retainContextWhenHidden:true}})

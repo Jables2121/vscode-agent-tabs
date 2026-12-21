@@ -5,6 +5,16 @@
 #lockDetail{display:block;color:var(--dim);margin-top:2px;max-height:15vh;overflow:auto}
 #lockAction{border-left:1px solid var(--border);padding:4px 9px 4px 16px;border-radius:0 8px 8px 0}
 @media(max-width:340px){#locked{gap:8px;padding:12px}#lockAction{padding:4px 6px 4px 9px}}
+#review{margin:6px 10px 10px;border-radius:14px;border:1px solid var(--border);background:var(--box);min-height:0;display:flex;flex-direction:column;max-height:45vh}
+#reviewBody{padding:13px 14px 6px;overflow:auto;overflow-wrap:anywhere;line-height:1.5}
+#reasonText{margin:6px 0;white-space:pre-wrap}
+#reviewFolder{display:block;white-space:pre-wrap;color:var(--dim)}
+#reviewDetails{margin-top:8px}
+#reviewLabel{cursor:pointer;color:var(--vscode-textLink-foreground,var(--text))}
+#reviewAction{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;unicode-bidi:plaintext;font-size:1em}
+#reviewButtons{display:flex;justify-content:flex-end;gap:8px;padding:6px 12px 12px}
+#reviewButtons button{padding:5px 12px;border-radius:8px;border:1px solid var(--border)}
+#allow{background:var(--accent);color:var(--vscode-button-foreground,#fff)}
 #weekly:has(+ #composer[hidden]){margin:8px 12px 12px;padding-bottom:10px;border-radius:16px}
 :root{
   color-scheme:light dark;
