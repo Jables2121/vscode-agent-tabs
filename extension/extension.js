@@ -16,6 +16,16 @@ try {
 } finally {$engine.Dispose()}
 `;
 const {Server,findBinary,list,history}=require('./server');
+function localPath(value){
+  if(typeof value!=='string'||!path.isAbsolute(value))return '';
+  // Windows may return a verbatim drive prefix from a canonicalized thread path.
+  if(process.platform==='win32')value=value.replace(/^\\\\\?\\(?=[a-z]:\\)/i,'');
+  return path.resolve(value);
+}
+function sameFolder(a,b){
+  const left=localPath(a),right=localPath(b);
+  return !!left&&!!right&&path.relative(left,right)==='';
+}
 function activate(ctx){
   const attachments=new Map();
   let recording;
@@ -82,7 +92,7 @@ function activate(ctx){
   let destination,checking=false;
   // Only share a short-lived thread ID between windows. Never write into the project.
   function requestFile(cwd){
-    const dir=path.resolve(cwd);
+    const dir=localPath(cwd);
     const key=createHash('sha256').update(process.platform==='win32'?dir.toLowerCase():dir).digest('hex');
     return path.join(ctx.globalStorageUri.fsPath,'open-'+key+'.json');
   }
@@ -110,7 +120,7 @@ function activate(ctx){
       try{await fs.promises.rename(file,claimed)}catch(e){if(e.code==='ENOENT')return;throw e}
       let data;
       try{data=JSON.parse(await fs.promises.readFile(claimed,'utf8'))}
-      finally{await fs.promises.unlink(claimed).catch(()=>{})}
+      finally{void fs.promises.unlink(claimed).catch(()=>{})}
       if(!(data.expires>Date.now())||typeof data.id!=='string'||!inProject(cwd))return;
       destination={id:data.id,cwd};
       const existing=view;
@@ -130,8 +140,9 @@ function activate(ctx){
     if(!vscode.workspace.isTrusted||vscode.env.remoteName||!folders().length)throw Error('Open a trusted local folder in VS Code to use Saved Chats.');
   };
   function inProject(cwd){
-    return !!cwd && folders().some(root=>{
-      const r=path.relative(root,cwd);
+    const dir=localPath(cwd);
+    return !!dir && folders().some(root=>{
+      const r=path.relative(localPath(root),dir);
       return !path.isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+path.sep);
     });
   }
@@ -158,7 +169,7 @@ function activate(ctx){
     threads=next;
     const target=destination;
     const chat=target&&threads.get(target.id);
-    const selectId=chat?.local&&path.relative(target.cwd,chat.cwd)===''?chat.id:undefined;
+    const selectId=chat?.local&&sameFolder(target.cwd,chat.cwd)?chat.id:undefined;
     const delivered=await post('list',{items:[...threads.values()],restore:restore?ctx.workspaceState.get('layout',{}):null,
       running:[...running.keys()],selectId,missing:!!target&&!selectId});
     if(delivered!==false&&view&&destination===target)destination=undefined;
@@ -191,7 +202,7 @@ function activate(ctx){
       const s=await ensure();
       if(!restore){
         const {thread}=await s.call('thread/read',{threadId:id,includeTurns:false});
-        if(thread?.id!==id||thread.cwd!==t.cwd)throw Error('Chat changed. Refresh and try again.');
+        if(thread?.id!==id||!sameFolder(thread.cwd,t.cwd))throw Error('Chat changed. Refresh and try again.');
         if(thread.status?.type==='active'||(await history(s,id,1)).active)
           throw Error('This chat is active. Wait for the turn to finish before archiving.');
       }
@@ -280,10 +291,12 @@ function activate(ctx){
       if(account.account?.type!=='chatgpt'||t.provider!=='openai')throw Error('Replies require a ChatGPT sign-in and the OpenAI provider. Check the official Codex view. No message was sent.');
       const state=await s.call('thread/read',{threadId:id,includeTurns:false});
       if(state.thread?.status?.type==='active'||(await history(s,id,1)).active)throw Error('This chat appears busy. Finish the current turn in Codex first.');
-      if(!inProject(state.thread.cwd)||state.thread.cwd!==t.cwd||state.thread.modelProvider!=='openai')throw Error('The thread location or provider changed. Refresh Saved Chats first.');
+      if(state.thread?.id!==id)throw Error('Codex returned a different chat. Refresh Saved Chats first.');
+      if(!inProject(state.thread.cwd)||!sameFolder(state.thread.cwd,t.cwd))throw Error('The chat folder changed. Refresh Saved Chats first.');
+      if(state.thread.modelProvider!=='openai')throw Error('Codex did not confirm the OpenAI provider. Refresh Saved Chats first.');
       if(!loaded.has(id)){
         const res=await s.call('thread/resume',{threadId:id,excludeTurns:true});
-        if(res.thread?.id!==id||!inProject(res.cwd)||res.modelProvider!=='openai'||!['readOnly','workspaceWrite'].includes(res.sandbox?.type))
+        if(res.thread?.id!==id||!inProject(res.cwd)||!sameFolder(res.cwd,t.cwd)||res.modelProvider!=='openai'||!['readOnly','workspaceWrite'].includes(res.sandbox?.type))
           throw Error('The session did not resume with the expected folder, OpenAI provider and sandbox. Continue in the official Codex view.');
         loaded.add(id);
       }
@@ -311,7 +324,7 @@ function activate(ctx){
       case 'read':return read(id,m.more);
       case 'openFolder':{
         checkLocal();
-        const cwd=threads.get(id).cwd;
+        const cwd=localPath(threads.get(id).cwd);
         if(inProject(cwd))return refresh(false);
         if(!path.isAbsolute(cwd)||/^[\\/]{2}/.test(cwd)||!(await fs.promises.stat(cwd).catch(()=>null))?.isDirectory())
           throw Error('The original folder is unavailable. Check its location and refresh Saved Chats.');
@@ -365,6 +378,7 @@ function activate(ctx){
       }
     },{webviewOptions:{retainContextWhenHidden:true}})
   );
+  // Check early without starting Codex or forcing a view on ordinary launches.
   // Focusing a view can itself wait for activation to finish.
   void checkDestination();
 }
