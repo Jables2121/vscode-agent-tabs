@@ -393,15 +393,27 @@ function activate(ctx){
         Promise.resolve(post('review',request)).then(ok=>{if(ok===false)finishReview(key)},()=>finishReview(key));
       });
     }
-    if(method==='turn/started'){task.turnId=p.turn.id;task.accept?.();post('activity',{id,text:'Working…'})}
+    if(task.turnId&&p.turnId&&task.turnId!==p.turnId)return;
+    if(method==='turn/started'){task.turnId=p.turn.id;task.accept?.();post('activity',{id,text:'Thinking'})}
     if(method==='item/agentMessage/delta')post('delta',{id,item:p.itemId,text:p.delta});
     if(method==='item/started'){
       if(p.item?.type==='fileChange'){
         task.changes??=new Map();
         task.changes.set(p.item.id,p.item.changes?.map(c=>c.path).join('\n'));
       }
-      const label={commandExecution:'Running a command…',fileChange:'Editing files…',webSearch:'Searching…',agentMessage:'Responding…',mcpToolCall:'Using a tool…'}[p.item?.type];
+      const label={commandExecution:'Running a command…',fileChange:'Editing files…',webSearch:'Searching…',reasoning:'Thinking',mcpToolCall:'Using a tool…'}[p.item?.type];
       if(label)post('activity',{id,text:label});
+    }
+    if(method==='item/completed'){
+      const item=p.item;
+      if(item?.type==='commandExecution'){
+        task.completed??=new Set();
+        if(item.id&&task.completed.has(item.id))return;
+        task.completed.add(item.id);
+        post('command',{id,failed:item.status==='failed'||(typeof item.exitCode==='number'&&item.exitCode!==0)});
+      }else if(['fileChange','webSearch','mcpToolCall','agentMessage'].includes(item?.type)){
+        post('activity',{id,text:item.phase==='final_answer'?'':'Thinking'});
+      }
     }
     if(method==='local/declined')post('notice',{id,text:'An additional permission or unsupported request was declined. Use the official Codex view for approvals.'});
     if(method==='turn/completed'&&(!task.turnId||task.turnId===p.turn.id)){

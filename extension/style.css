@@ -105,6 +105,11 @@ article.error,#error{color:var(--vscode-errorForeground,#ff8f99)}
 pre,code{font-family:var(--vscode-editor-font-family,monospace);font-size:.97em;background:var(--vscode-textCodeBlock-background,var(--box));border-radius:4px}
 pre{overflow-x:auto;padding:10px 12px;line-height:1.5;white-space:pre;margin:7px 0}
 code{padding:1px 5px;background:color-mix(in srgb,var(--text) 10%,transparent);color:inherit;font-size:.91em;border-radius:5px}
+.activity,.commands{color:var(--dim);max-width:780px;margin:16px auto;line-height:1.55}
+.activity{margin-bottom:26px}
+.activity:empty{display:none}
+.commands::before{content:'>_';display:inline-block;font:9px/11px var(--vscode-editor-font-family,monospace);text-align:center;width:13px;border:1px solid currentColor;border-radius:3px;margin-right:9px;vertical-align:1px}
+.steps .commands{margin:0}
 .work,.edits{max-width:780px;margin:16px auto}
 .work{color:var(--dim)}
 .work summary{cursor:pointer;list-style:none;width:fit-content;padding:4px 0}

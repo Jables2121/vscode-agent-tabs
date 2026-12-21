@@ -280,7 +280,8 @@ function controls(){
   el('mic').setAttribute('aria-pressed',String(!!st.listening));
   el('mic').title=st.listening?'Cancel dictation':'Dictate with Windows';
   el('mic').setAttribute('aria-label',el('mic').title);
-  el('status').textContent=st.listening?'Listening… Click the microphone to cancel.':st.busy?st.activity:'';
+  el('status').textContent=st.listening?'Listening… Click the microphone to cancel.':'';
+  updateActivity(st);
   chips(st);
 }
 function format(box,text){
@@ -335,9 +336,17 @@ function format(box,text){
   }
   try{render(box,marked.lexer(String(text)))}catch{box.textContent=text}
 }
+const activity=node('div','activity');
+activity.setAttribute('role','status');
+function updateActivity(st){
+  const text=st.busy?st.activity:'';
+  if(activity.textContent!==text)activity.textContent=text;
+  if(log.lastElementChild!==activity)log.append(activity);
+}
+function commandLabel(n){return 'Ran '+n+(n===1?' command':' commands')}
 function workRow(m){
   const box=node('details','work');
-  let title=m.active?'Working…':'Work details';
+  let title=m.active?'Thinking':'Work details';
   if(!m.active&&Number.isFinite(m.duration)&&m.duration>=0){
     const n=Math.round(m.duration/1000);
     title='Worked for '+(n>=3600?Math.floor(n/3600)+'h ':'')+
@@ -346,6 +355,7 @@ function workRow(m){
   box.append(node('summary','',title));
   const body=node('div','steps');
   for(const step of m.steps){
+    if(step.commands){body.append(node('div','commands',commandLabel(step.commands)));continue}
     const row=node('div',step.label?'action':'comment',step.label);
     if(step.text)format(row,step.text);
     body.append(row);
@@ -446,7 +456,11 @@ function transcript(){
     else if(m.who==='Changes'&&m.files?.length)editCard(m.files);
     else article(m.who,m.text,m.images);
   }
-  for(const live of st.live.values())live.box=article(live.who||'Codex',live.text,live.images);
+  for(const live of st.live.values()){
+    if(live.command){live.box=node('div','commands',live.text);log.append(live.box)}
+    else live.box=article(live.who||'Codex',live.text,live.images);
+  }
+  updateActivity(st);
   log.scrollTop=st.scroll??log.scrollHeight;
   if(st.oldHeight){log.scrollTop=log.scrollHeight-st.oldHeight;delete st.oldHeight}
 }
@@ -538,7 +552,7 @@ el('send').onclick=()=>{
     st.queue.push(entry);
     draft.value=st.draft='';st.files=[];st.images=[];previews(st);controls();
     el('queue').scrollTop=el('queue').scrollHeight;draft.focus();
-  }else{start(active,st,entry);strip();controls()}
+  }else{start(active,st,entry);strip();controls();log.scrollTop=log.scrollHeight}
 };
 window.addEventListener('message',e=>{
   const m=e.data,id=m.id;
@@ -626,7 +640,22 @@ window.addEventListener('message',e=>{
     if(shown){draft.value=st.draft;controls();draft.focus()}
     return;
   }
+  if(m.type==='command'){
+    const last=Array.from(st.live.values()).at(-1);
+    const row=last?.count&&!m.failed?last:{command:true,count:0};
+    if(row!==last)st.live.set(Symbol(),row);
+    row.text=m.failed?'Command failed':commandLabel(++row.count);
+    st.activity='Thinking';
+    if(shown){
+      const bottom=log.scrollHeight-log.scrollTop-log.clientHeight<48;
+      if(!row.box){row.box=node('div','commands');log.append(row.box)}
+      row.box.textContent=row.text;updateActivity(st);
+      if(bottom)log.scrollTop=log.scrollHeight;
+    }
+    return;
+  }
   if(m.type==='delta'){
+    st.activity='';
     let live=st.live.get(m.item);
     if(!live){live={text:''};st.live.set(m.item,live)}
     live.text+=m.text;
@@ -638,12 +667,20 @@ window.addEventListener('message',e=>{
       const bottom=log.scrollHeight-log.scrollTop-log.clientHeight<48;
       if(!live.box)live.box=article('Codex','');
       live.box.replaceChildren();format(live.box,live.text);
+      updateActivity(st);
       if(bottom)log.scrollTop=log.scrollHeight;
       });
     }
     return;
   }
-  if(m.type==='activity'){st.activity=m.text;st.waiting=false;if(shown)controls();return}
+  if(m.type==='activity'){
+    st.activity=m.text;
+    if(shown){
+      const bottom=log.scrollHeight-log.scrollTop-log.clientHeight<48;
+      updateActivity(st);if(bottom)log.scrollTop=log.scrollHeight;
+    }
+    return;
+  }
   if(m.type==='problem'){if(st.advance)pause(st);st.readFailed=st.loading;st.loading=false;st.note=m.message}
   if(m.type==='history'){
     if(st.busy){st.loading=false;return}
@@ -679,7 +716,7 @@ window.addEventListener('message',e=>{
       if(st.draft===m.text)st.draft='';
       if(shown){previews(st);draft.value=st.draft}
     }
-    st.waiting=false;st.activity='Working…';
+    st.waiting=false;st.activity='Thinking';
     st.pending={who:'You',images,text:[m.text,...(m.files||[]).map(f=>f.name)].join('\n')};
     st.messages.push(st.pending);
   }

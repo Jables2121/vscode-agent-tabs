@@ -149,7 +149,12 @@ function messages(turns){
         if(x.phase==='commentary')steps.push({text:x.text});
         else answers.push({who:'Codex',text:x.text});
       }
-      if(x.type==='commandExecution')steps.push({label:x.status==='failed'?'Command failed':'Ran a command'});
+      if(x.type==='commandExecution'){
+        if(x.status==='failed'||(typeof x.exitCode==='number'&&x.exitCode!==0))steps.push({label:'Command failed'});
+        else if(x.status==='inProgress')steps.push({label:'Running a command…'});
+        else if(steps.at(-1)?.commands)steps.at(-1).commands++;
+        else steps.push({commands:1});
+      }
       if(x.type==='webSearch')steps.push({label:'Searched the web'});
       if(x.type==='mcpToolCall')steps.push({label:'Used '+(x.tool||'a tool')});
       if(x.type==='fileChange'&&x.changes?.length){
