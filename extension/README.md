@@ -11,13 +11,15 @@ Free, independent preview for desktop VS Code 1.106+ and the official OpenAI Cod
 
 The chat list defaults to **A–Z** by title. Choose **Recent** beside the folder filter to sort by last activity. Saved Chats remembers the sort order per workspace. Pinned chats stay first, and sorting leaves open tabs in place.
 
+Choose **Archive** beside the star and confirm to move a conversation into the Codex archive. This closes its tab and removes its pin. To bring it back, select **Archived** from the **All folders** dropdown, choose **Restore** and confirm. Switch back to **All folders** to open it. These actions use Codex's archive across workspaces. Closing a tab alone never archives it.
+
 Saved Chat Tabs lets you read chats across workspaces. To keep commands and edits in the intended project, replies require the chat’s working folder to be inside one of the current workspace folders. **Open folder** opens the original local folder in a new VS Code window. Select the chat there to continue. If a turn is still running elsewhere, wait for it to finish and select **Retry**.
 
 ## Scope
 
 - Completed turns group progress under **Worked for** when timing is available, or **Work details** otherwise. Expand the row to see progress and tool activity. The edited-files card lists recorded patches after the answer. Select a file or **View changes** for read-only previews. Counts sum recorded edits, including repeated edits to a file. They can differ from a final Git diff. Missing counts display as a dash.
 
-- The list comes from the local Codex app server. It requests non-archived interactive threads for the current account, hides subagent and Guardian entries, and shows up to about 2,000 recent chats across folders. **This workspace** narrows the list. Only chats returned by the local server are available. There is no Claude integration.
+- The local Codex app server supplies separate active and archived lists for the current account. Each shows up to about 2,000 recent chats across folders and hides subagent and Guardian entries. **This workspace** narrows the active list. Only chats returned by the local server are available. There is no Claude integration.
 - Reading a tab fetches the last 20 turns. **Load earlier messages** expands the view up to 300 turns. Codex replies support Markdown headings, lists, tables, links, quotes and code blocks. Remote images and embedded HTML stay inactive. Use the official extension for the full tools, attachments and approval controls.
 - **Weekly** shows the remaining percentage and local reset date for the seven-day Codex limit when available. Refresh to check again.
 - Use the bottom-right model button to choose a model and reasoning level for the current tab. Selecting a level explicitly sets the displayed model. Choices stay in memory. **Use chat setting** leaves model selection to the resumed session.

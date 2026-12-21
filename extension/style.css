@@ -40,7 +40,9 @@ input{flex:1}
 #results{overflow:auto;padding:0 8px 16px}
 .row{padding:1px 4px;border-radius:5px;margin:1px 0}
 .row.open{box-shadow:inset 2px 0 var(--accent)}
-.entry{text-align:left;flex:1;padding:7px 8px}
+.entry{text-align:left;flex:1;min-width:0;white-space:nowrap;padding:7px 8px}
+.archiveAction{font-size:12px;color:var(--dim);padding:4px 7px;border-radius:7px}
+.archiveAction:hover:not(:disabled),.archiveAction:focus-visible{background:var(--box);color:var(--text)}
 .title,.sub{display:block}
 .sub,#meta,small,#notice{font-size:.92em;color:var(--dim)}
 .star{font-size:17px;color:var(--dim)}

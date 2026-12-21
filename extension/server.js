@@ -79,10 +79,10 @@ function info(t){
   return {id:t.id,title:(t.name||t.preview||'Untitled chat').replace(/\s+/g,' ').trim().slice(0,160),
     cwd:t.cwd||'',model:t.model||'',provider:t.modelProvider,updated:t.updatedAt||0};
 }
-async function list(server){
+async function list(server,archived=false){
   let cursor;const seen=new Set(), found=new Map();
   do{
-    const page=await server.call('thread/list',{currentAccountOnly:true,limit:100,archived:false,sortKey:'updated_at',
+    const page=await server.call('thread/list',{currentAccountOnly:true,limit:100,archived,sortKey:'updated_at',
       sourceKinds:['vscode','cli','appServer'],cursor});
     for(const t of page.data)if(visible(t))found.set(t.id,info(t));
     cursor=page.nextCursor;

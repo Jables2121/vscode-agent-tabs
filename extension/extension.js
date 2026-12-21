@@ -79,6 +79,8 @@ function activate(ctx){
     }).catch(()=>{if(current()){models=[];post('models',{models})}});
   }
   let connection,connecting,view,threads=new Map(),loading=0;
+  let archived=new Map(),archiveEpoch=0;
+  const moving=new Set();
   const running=new Map(), loaded=new Set(),limits=new Map();
   const folders=()=> (vscode.workspace.workspaceFolders||[]).filter(x=>x.uri.scheme==='file').map(x=>x.uri.fsPath);
   const post=(type,data={})=>view?.webview.postMessage({type,...data});
@@ -114,6 +116,48 @@ function activate(ctx){
     for(const id of running.keys())if(!next.has(id)&&threads.has(id))next.set(id,threads.get(id));
     threads=next;
     post('list',{items:[...threads.values()],restore:restore?ctx.workspaceState.get('layout',{}):null,running:[...running.keys()]});
+  }
+  async function loadArchive(){
+    const epoch=++archiveEpoch;
+    try{
+      const items=await list(await ensure(),true);
+      if(epoch!==archiveEpoch)return;
+      archived=new Map(items.map(t=>[t.id,t]));
+      post('archiveList',{items});
+    }catch(e){
+      if(epoch===archiveEpoch)post('archiveList',{items:[],message:e.message});
+    }
+  }
+  async function moveChat(id,restore){
+    if(moving.has(id))return;
+    moving.add(id);
+    const action=restore?'Restore':'Archive';
+    try{
+      checkLocal();
+      const t=(restore?archived:threads).get(id);
+      if(!t)throw Error('Chat list changed. Refresh and try again.');
+      if(running.has(id)||recording?.id===id)throw Error('Finish the current turn or dictation first.');
+      const detail=restore?'Return this conversation to your active Codex chats.':
+        'This closes its tab and removes its pin here. You can restore the conversation from Archived. Codex may also archive its subagent chats.';
+      const answer=await vscode.window.showWarningMessage(action+' “'+t.title+'”?',
+        {modal:true,detail:t.cwd+'\n\n'+detail},action);
+      if(answer!==action)return;
+      const s=await ensure();
+      if(!restore){
+        const {thread}=await s.call('thread/read',{threadId:id,includeTurns:false});
+        if(thread?.id!==id||thread.cwd!==t.cwd)throw Error('Chat changed. Refresh and try again.');
+        if(thread.status?.type==='active'||(await history(s,id,1)).active)
+          throw Error('This chat is active. Wait for the turn to finish before archiving.');
+      }
+      checkLocal();
+      await s.call(restore?'thread/unarchive':'thread/archive',{threadId:id});
+      loaded.delete(id);limits.delete(id);
+      if(restore)archived.delete(id);
+      else threads.delete(id);
+      post('moved',{id,restore});
+      await refresh(false);
+    }catch(e){post('moveError',{message:e.message})}
+    finally{moving.delete(id);post('moveEnd',{id})}
   }
   async function read(id,more=false){
     if(!threads.has(id)||running.has(id))return;
@@ -158,6 +202,7 @@ function activate(ctx){
   }
   async function send(id,text,model,effort,reviewer,paths=[]){
     checkLocal();
+    if(moving.has(id))return post('rejected',{id,text,message:'Wait for the archive action to finish.'});
     const t=threads.get(id);
     if(!t||running.has(id)||!text?.trim())return;
     const task={};running.set(id,task);
@@ -208,6 +253,8 @@ function activate(ctx){
   async function handle(m){
     const id=m.id;
     if(m.type==='ready'||m.type==='refresh')return refresh(m.type==='ready');
+    if(m.type==='archives')return loadArchive();
+    if(m.type==='archive'||m.type==='restore')return moveChat(id,m.type==='restore');
     if(m.type==='layout'){
       const valid=a=>Array.isArray(a)?[...new Set(a.filter(x=>threads.has(x)))]:[];
       return ctx.workspaceState.update('layout',{tabs:valid(m.tabs),pins:valid(m.pins),active:threads.has(m.active)?m.active:null,

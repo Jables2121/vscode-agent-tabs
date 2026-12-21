@@ -124,10 +124,19 @@ function strip(){
     if(id===active&&!picker)box.scrollIntoView({block:'nearest',inline:'nearest'});
   }
 }
+let archivedChats=[],archiveLoading=false;
+const moving=new Set();
+const inArchive=()=>el('scope').value==='archived';
+function fetchArchive(){
+  archiveLoading=true;results();tell('archives');
+}
 function results(){
   const area=el('results');area.replaceChildren();
+  const archived=inArchive();
+  if(archived&&archiveLoading){area.append(node('p','sub','Loading archived chats…'));return}
   const q=el('search').value.trim().toLowerCase();
-  const filtered=[...chats.values()].filter(t=>(el('scope').value==='all'||t.local)&&(t.title+' '+t.cwd).toLowerCase().includes(q));
+  const source=archived?archivedChats:[...chats.values()];
+  const filtered=source.filter(t=>(el('scope').value!=='local'||t.local)&&(t.title+' '+t.cwd).toLowerCase().includes(q));
   const alphabetical=sort.value==='title';
   if(alphabetical)filtered.sort((a,b)=>titles.compare(a.title,b.title));
   for(const pinned of [true,false]){
@@ -136,15 +145,23 @@ function results(){
     area.append(node('div','group',(pinned?'Pinned':alphabetical?'A–Z':'Recent')+'  ·  '+group.length));
     for(const t of group){
       const row=node('div','row'+(tabs.includes(t.id)?' open':''));
-      const b=button('',t.title+' — '+t.cwd,()=>openTab(t.id),'entry');
+      const b=archived?node('div','entry'):button('',t.title+' — '+t.cwd,()=>openTab(t.id),'entry');
+      b.title=t.title+' — '+t.cwd;
       const dt=t.updated?new Date(t.updated*1000).toLocaleDateString(undefined,{month:'short',day:'numeric'}):'';
       const name=t.cwd.split(/[\\/]/).filter(Boolean).pop()||'Local';
       b.append(node('span','title',(item(t.id).busy?'◌ ':'')+t.title),node('span','sub',name+'  ·  '+dt));
-      row.append(b,button(pinned?'★':'☆',(pinned?'Unpin ':'Pin ')+t.title,()=>pin(t.id),'star'+(pinned?' pinned':'')));
+      row.append(b);
+      if(!archived)row.append(button(pinned?'★':'☆',(pinned?'Unpin ':'Pin ')+t.title,()=>pin(t.id),'star'+(pinned?' pinned':'')));
+      const label=archived?'Restore':'Archive';
+      const action=button(moving.has(t.id)?'…':label,label+' '+t.title,()=>{
+        banner('');moving.add(t.id);results();tell(archived?'restore':'archive',{id:t.id});
+      },'archiveAction');
+      action.disabled=moving.has(t.id)||item(t.id).busy||!!item(t.id).listening;
+      row.append(action);
       area.append(row);
     }
   }
-  if(!filtered.length)area.append(node('p','sub',chats.size?'No matching chats.':'No local Codex chats found. Refresh after opening a chat in Codex.'));
+  if(!filtered.length)area.append(node('p','sub',source.length?'No matching chats.':archived?'No archived chats.':'No local Codex chats found. Refresh after opening a chat in Codex.'));
 }
 function controls(){
   if(!active||picker)return;
@@ -344,8 +361,8 @@ function paint(){
   draft.value=item(active).draft;choices();controls();transcript();
 }
 el('picker').onclick=()=>{storeScroll();picker=!picker||!active;paint();if(picker)el('search').focus()};
-el('refresh').onclick=()=>{banner('');tell('refresh')};
-el('scope').onchange=results;el('search').oninput=results;
+el('refresh').onclick=()=>{banner('');tell('refresh');if(picker&&inArchive())fetchArchive()};
+el('scope').onchange=()=>{if(inArchive())fetchArchive();else results()};el('search').oninput=results;
 sort.onchange=()=>{results();el('results').scrollTop=0;save()};
 el('pin').onclick=()=>pin(active);
 el('official').onclick=()=>tell('official',{id:active});
@@ -361,6 +378,23 @@ el('send').onclick=()=>{
 };
 window.addEventListener('message',e=>{
   const m=e.data,id=m.id;
+  if(m.type==='archiveList'){
+    archiveLoading=false;archivedChats=m.items;
+    if(m.message)banner(m.message);
+    if(picker&&inArchive())results();return;
+  }
+  if(m.type==='moveError'){banner(m.message);return}
+  if(m.type==='moveEnd'){moving.delete(id);if(picker)results();return}
+  if(m.type==='moved'){
+    if(m.restore)archivedChats=archivedChats.filter(t=>t.id!==id);
+    else{
+      storeScroll();chats.delete(id);
+      tabs=tabs.filter(k=>k!==id);pins=pins.filter(k=>k!==id);
+      if(active===id){active=null;picker=true}
+      save();
+    }
+    paint();if(inArchive())fetchArchive();return;
+  }
   if(m.type==='usage'||m.type==='offline'){
     const valid=Number.isFinite(m.remaining);
     el('remaining').textContent=valid?m.remaining+'% remaining':'Usage unavailable';
