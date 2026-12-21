@@ -55,7 +55,7 @@ function activate(ctx){
   async function attach(id,folder){
     checkLocal();
     const t=threads.get(id);
-    if(!inProject(t.cwd)||running.has(id))return;
+    if(!inProject(t.cwd)||running.get(id)?.steering)return;
     const picks=await vscode.window.showOpenDialog({defaultUri:vscode.Uri.file(t.cwd),canSelectFiles:!folder,
       canSelectFolders:folder,canSelectMany:true,openLabel:folder?'Add folders':'Add files'});
     if(!picks?.length)return;
@@ -192,7 +192,8 @@ function activate(ctx){
     const chat=target&&threads.get(target.id);
     const selectId=chat?.local&&sameFolder(target.cwd,chat.cwd)?chat.id:undefined;
     const delivered=await post('list',{items:[...threads.values()],restore:restore?ctx.workspaceState.get('layout',{}):null,
-      running:[...running.keys()],selectId,missing:!!target&&!selectId,version:require('./package.json').version});
+      running:[...running.keys()],turns:[...running].map(([id,t])=>[id,t.accepted?t.turnId:null]),
+      selectId,missing:!!target&&!selectId,version:require('./package.json').version});
     if(delivered!==false&&view&&destination===target)destination=undefined;
   }
   async function loadArchive(){
@@ -283,6 +284,57 @@ function activate(ctx){
       read(id).catch(e=>fail(e,id));refresh(false).catch(e=>fail(e));
     }
   }
+  async function prepareInput(id,text,paths,images){
+    const files=paths.map(file=>attachments.get(id)?.get(file));
+    for(const file of files){
+      if(!file)throw Error('Remove missing attachments and try again.');
+      const stat=await fs.promises.stat(file.path);
+      if(!(file.folder?stat.isDirectory():stat.isFile()))throw Error('Attachment type changed. Select it again.');
+    }
+    const refs=files.filter(x=>!x.image).map(x=>JSON.stringify(x.path));
+    const prompt=refs.length?text+'\n\nReferenced files and folders:\n'+refs.join('\n'):text;
+    const input=prompt.trim()?[{type:'text',text:prompt,text_elements:[]}]:[];
+    for(const file of files)if(file.image)input.push({type:'localImage',path:file.path});
+    if(!Array.isArray(images))throw Error('Invalid pasted images.');
+    let bytes=0;
+    for(const url of images){
+      if(typeof url!=='string'||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(url))
+        throw Error('Invalid pasted image. Please paste it again.');
+      bytes+=Buffer.byteLength(url.slice(url.indexOf(',')+1),'base64');
+      if(bytes>20*1024*1024)throw Error('Pasted images exceed 20 MB.');
+      input.push({type:'image',url});
+    }
+    return {input,files};
+  }
+  function consumeFiles(id,files){
+    for(const file of files)attachments.get(id)?.delete(file.path);
+    post('attachments',{id,files:[...(attachments.get(id)?.values()||[])]});
+  }
+  async function steer({id,turnId,text,paths=[],images=[]}){
+    const task=running.get(id),s=connection;
+    if(task?.steering)return;
+    if(task)task.steering=true;
+    try{
+      const verify=()=>{
+        checkLocal();
+        if(!task?.accepted||!turnId||task.turnId!==turnId||running.get(id)!==task||!s||s.dead||connection!==s)
+          throw Error('The turn ended or changed. Your draft is still here.');
+        const t=threads.get(id);
+        if(!t||t.provider!=='openai'||!inProject(t.cwd)||!sameFolder(task.cwd,t.cwd))
+          throw Error('The chat folder or provider changed. Refresh Saved Chats.');
+      };
+      verify();
+      const {input,files}=await prepareInput(id,text,paths,images);
+      if(!input.length)throw Error('Enter a follow-up first.');
+      verify();
+      const reply=await s.call('turn/steer',{threadId:id,expectedTurnId:turnId,input});
+      if(reply.turnId!==turnId)throw Error('Unexpected turn response. Check history before retrying.');
+      post('steered',{id,turnId,text,files});
+      consumeFiles(id,files);
+    }catch(e){
+      post('steerFailed',{id,turnId,message:'Could not steer · '+e.message});
+    }finally{if(task)task.steering=false}
+  }
   async function send(id,text,model,effort,reviewer,paths=[],images=[]){
     if(moving.has(id))return post('rejected',{id,text,message:'Wait for the archive action to finish.'});
     const t=threads.get(id);
@@ -300,25 +352,7 @@ function activate(ctx){
         overrides.approvalsReviewer=reviewer;
         overrides.approvalPolicy='on-request';
       }
-      const files=paths.map(file=>attachments.get(id)?.get(file));
-      for(const file of files){
-        if(!file)throw Error('Remove missing attachments and try again.');
-        const stat=await fs.promises.stat(file.path);
-        if(!(file.folder?stat.isDirectory():stat.isFile()))throw Error('Attachment type changed. Select it again.');
-      }
-      const refs=files.filter(x=>!x.image).map(x=>JSON.stringify(x.path));
-      const prompt=refs.length?text+'\n\nReferenced files and folders:\n'+refs.join('\n'):text;
-      const input=prompt.trim()?[{type:'text',text:prompt,text_elements:[]}]:[];
-      for(const file of files)if(file.image)input.push({type:'localImage',path:file.path});
-      if(!Array.isArray(images))throw Error('Invalid pasted images.');
-      let bytes=0;
-      for(const url of images){
-        if(typeof url!=='string'||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(url))
-          throw Error('Invalid pasted image. Please paste it again.');
-        bytes+=Buffer.byteLength(url.slice(url.indexOf(',')+1),'base64');
-        if(bytes>20*1024*1024)throw Error('Pasted images exceed 20 MB.');
-        input.push({type:'image',url});
-      }
+      const {input,files}=await prepareInput(id,text,paths,images);
       if(model||effort){
         const choice=models.find(x=>x.id===model);
         if(!choice||(effort&&!choice.efforts.includes(effort)))throw Error('Model or reasoning level unavailable. Refresh and choose again.');
@@ -344,12 +378,12 @@ function activate(ctx){
       checkLocal();
       if(!inProject(cwd))throw Error('The workspace changed. Refresh Saved Chats.');
       stage='Starting reply';
+      task.cwd=t.cwd;
       task.accept=()=>{
         task.accept=null;
         task.accepted=true;
-        post('sent',{id,text,files});
-        for(const file of files)attachments.get(id)?.delete(file.path);
-        post('attachments',{id,files:[...(attachments.get(id)?.values()||[])]});
+        post('sent',{id,text,files,turnId:task.turnId});
+        consumeFiles(id,files);
       };
       const reply=await s.call('turn/start',{threadId:id,cwd,...overrides,input});
       task.turnId=reply.turn.id;
@@ -374,6 +408,7 @@ function activate(ctx){
       return ctx.workspaceState.update('layout',{tabs:valid(m.tabs),pins:valid(m.pins),active:threads.has(m.active)?m.active:null,
           autoReview:valid(m.autoReview),sort:m.sort==='recent'?'recent':'title'});
     }
+    if(m.type==='steer'&&typeof m.text==='string')return steer(m);
     if(m.type==='send'&&typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths,m.images);
     if(!threads.has(id))return;
     switch(m.type){

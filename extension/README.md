@@ -17,6 +17,8 @@ Saved Chat Tabs lets you read chats across workspaces. To keep commands and edit
 
 ## Scope
 
+- While a turn started here is running, use **Steer** or **Enter** to send another instruction, including pasted images and selected files. **Shift+Enter** inserts a line break. The square button still stops the turn. Follow-ups target only the current turn and never start a new one automatically. If Codex rejects the request, the draft stays in the composer. Approval requests still require a separate decision.
+
 - Sent screenshots appear as right-aligned thumbnails. Click to preview, click the preview to zoom, and press Escape to close. Reopened chats can display images when Codex returns embedded image data. External URLs and local paths in saved messages are never loaded automatically.
 
 - Paste screenshots into the message box with **Ctrl+V**. Click a thumbnail to remove it. PNG, JPEG and WebP images share a 20 MB limit per draft. They stay in memory until sent, removed or reloaded. You can send a screenshot by itself or with text.

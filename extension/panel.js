@@ -42,7 +42,7 @@ draft.onpaste=async e=>{
   if(!files.length)return;
   e.preventDefault();
   const id=active,st=item(id);
-  if(draft.disabled||st.busy||st.pasting)return;
+  if(draft.disabled||st.waiting||st.steering||st.pasting)return;
   if([...st.images,...files].reduce((sum,f)=>sum+f.size,0)>20*1024*1024){
     st.note='Pasted images exceed 20 MB. Remove an image or paste a smaller screenshot.';controls();return;
   }
@@ -67,7 +67,7 @@ function chips(st){
     const chip=button(f.name+'  ×','Remove '+f.path,()=>{
       st.files=st.files.filter(x=>x.path!==f.path);tell('remove',{id:active,path:f.path});chips(st);
     });
-    chip.disabled=st.busy;list.append(chip);
+    chip.disabled=!!(st.waiting||st.steering);list.append(chip);
   }
 }
 function labels(s){return s==='xhigh'?'Extra high':s.charAt(0).toUpperCase()+s.slice(1)}
@@ -255,14 +255,19 @@ function controls(){
   el('send').title=st.busy?'Stop':'Send (Enter) · Shift+Enter for a new line';
   el('send').setAttribute('aria-label',el('send').title);
   choice.disabled=st.busy||!models.length;
-  el('send').disabled=st.busy?st.waiting:!!(st.pasting||st.listening||draft.disabled||(!draft.value.trim()&&!st.images.length));
-  for(const b of el('previews').children)b.disabled=st.busy;
+  const blocked=!!(st.steering||st.waiting||st.pasting||st.listening||draft.disabled||(!draft.value.trim()&&!st.images.length));
+  el('send').disabled=st.busy?!st.turnId:blocked;
+  el('steer').hidden=!st.busy;
+  el('steer').disabled=blocked||!st.turnId;
+  el('steer').textContent=st.steering?'Sending…':'Steer';
+  draft.placeholder=st.busy?'Steer the current task…':'Continue this chat…';
+  for(const b of el('previews').children)b.disabled=!!(st.steering||st.waiting);
   el('approval').textContent=st.reviewer==='auto_review'?'Approve for me':'Ask for approval';
   el('approval').title=el('approval').textContent;
   el('ask').setAttribute('aria-pressed',String(st.reviewer==='user'));
   el('auto').setAttribute('aria-pressed',String(st.reviewer==='auto_review'));
   el('approval').disabled=st.busy;
-  el('add').disabled=draft.disabled||st.busy;
+  el('add').disabled=!!(draft.disabled||st.waiting||st.steering);
   el('mic').disabled=!st.listening&&(draft.disabled||st.busy);
   el('mic').setAttribute('aria-pressed',String(!!st.listening));
   el('mic').title=st.listening?'Cancel dictation':'Dictate with Windows';
@@ -433,7 +438,7 @@ function transcript(){
     else if(m.who==='Changes'&&m.files?.length)editCard(m.files);
     else article(m.who,m.text,m.images);
   }
-  for(const live of st.live.values())live.box=article('Codex',live.text);
+  for(const live of st.live.values())live.box=article(live.who||'Codex',live.text,live.images);
   log.scrollTop=st.scroll??log.scrollHeight;
   if(st.oldHeight){log.scrollTop=log.scrollHeight-st.oldHeight;delete st.oldHeight}
 }
@@ -454,13 +459,21 @@ draft.oninput=()=>{item(active).draft=draft.value;controls()};
 draft.onkeydown=e=>{
   if(e.key!=='Enter'||e.shiftKey||e.altKey||e.isComposing||e.keyCode===229)return;
   e.preventDefault();
-  if(!e.repeat&&!item(active).busy&&!el('send').disabled)el('send').click();
+  const submit=el(item(active).busy?'steer':'send');
+  if(!e.repeat&&!submit.disabled)submit.click();
+};
+el('steer').onclick=()=>{
+  const st=item(active);
+  if(!st.busy||!st.turnId||el('steer').disabled)return;
+  st.steering=st.turnId;st.note='';st.scroll=null;
+  tell('steer',{id:active,turnId:st.turnId,text:draft.value,paths:st.files.map(f=>f.path),images:st.images.map(x=>x.url)});
+  controls();
 };
 el('send').onclick=()=>{
   const st=item(active);
   if(st.busy){tell('stop',{id:active});return}
   if(st.pasting||(!draft.value.trim()&&!st.images.length))return;
-  st.busy=true;st.waiting=true;st.activity='Connecting…';st.note='';st.scroll=null;
+  st.busy=true;st.turnId=null;st.waiting=true;st.activity='Connecting…';st.note='';st.scroll=null;
   toggleSettings(false);
   tell('send',{id:active,text:draft.value,model:st.model,effort:st.effort,reviewer:st.reviewer,paths:st.files.map(f=>f.path),images:st.images.map(x=>x.url)});strip();controls();
 };
@@ -512,6 +525,7 @@ window.addEventListener('message',e=>{
     tabs=tabs.filter(k=>chats.has(k));pins=pins.filter(k=>chats.has(k));
     if(!tabs.includes(active)){active=tabs[0]||null;picker=!active||picker}
     for(const k of m.running||[])item(k).busy=true;
+    for(const [k,turnId] of m.turns||[])item(k).turnId=turnId;
       if(m.selectId&&chats.has(m.selectId)){
         if(!tabs.includes(m.selectId))tabs.push(m.selectId);
         active=m.selectId;picker=false;item(active).unread=false;save();
@@ -523,7 +537,7 @@ window.addEventListener('message',e=>{
   }
   if(m.type==='offline'||(m.type==='problem'&&!id)){
     banner(m.message);if(!ready)el('results').textContent='Use ↻ to reconnect.';
-    if(m.type==='offline'){for(const st of state.values()){st.busy=false;st.loading=false;st.waiting=false}strip();controls()}
+    if(m.type==='offline'){for(const st of state.values()){st.busy=false;st.loading=false;st.waiting=false;st.turnId=st.steering=null}strip();controls()}
     return;
   }
   const st=item(id),shown=id===active&&!picker;
@@ -565,7 +579,22 @@ window.addEventListener('message',e=>{
     if(shown&&st.messages)storeScroll();
     st.loading=false;st.readFailed=false;st.messages=m.messages;st.more=m.more;st.external=m.active;st.live.clear();
   }
+  if(m.type==='steerFailed'||m.type==='steered'){
+    if(st.steering!==m.turnId)return;
+    st.steering=null;
+    if(m.type==='steerFailed')st.note=m.message;
+    else{
+      const images=st.images.map(shot=>shot.url);
+      st.images=[];
+      if(st.draft===m.text)st.draft='';
+      if(st.busy&&st.turnId===m.turnId){
+        st.live.set(Symbol(),{who:'You',images,text:[m.text,...m.files.map(f=>f.name)].filter(Boolean).join('\n')});
+      }else request(id);
+      if(shown){draft.value=st.draft;previews(st)}
+    }
+  }
   if(m.type==='sent'){
+    st.turnId=m.turnId;
     const images=st.images.map(shot=>shot.url);
     st.images=[];if(shown)previews(st);
     st.waiting=false;st.activity='Working…';
@@ -581,7 +610,7 @@ window.addEventListener('message',e=>{
     if(shown)draft.value=st.draft;
   }
   if(m.type==='notice')st.note=m.text;
-  if(m.type==='done'){st.pending=null;st.busy=false;st.waiting=false;st.unread=!shown;if(m.error)st.note=m.error}
+  if(m.type==='done'){st.turnId=null;st.pending=null;st.busy=false;st.waiting=false;st.unread=!shown;if(m.error)st.note=m.error}
   strip();if(picker)results();
   if(shown){controls();transcript()}
 });
