@@ -12,6 +12,7 @@
 </dialog>
 <header><button id="picker">Chats</button><div id="tabs" aria-label="Open chats"></div><button id="refresh" title="Refresh saved chats" aria-label="Refresh saved chats">↻</button></header>
 <div id="error" role="alert" hidden></div>
+<div id="tabMenu" class="popup" hidden></div>
 <section id="library">
 <div id="filters">
 <input type="search" id="search" placeholder="Search chats or folders" aria-label="Search chats or folders">
@@ -22,7 +23,17 @@
 </section>
 <section id="conversation" hidden>
 <div id="meta"><button id="folder" aria-label="Change chat workspace"></button><button id="pin"></button><button id="official" title="Open in the official Codex extension">Open in Codex ↗</button></div>
+<div id="findBar" hidden>
+<input type="search" id="query" aria-label="Find in conversation" placeholder="Find in conversation">
+<small id="matches" role="status"></small>
+<button id="previous" title="Previous match (Shift+Enter)">↑</button>
+<button id="next" title="Next match (Enter)">↓</button>
+<button id="closeFind" title="Close search (Esc)">×</button>
+</div>
+<div id="historyPane">
 <div id="log" tabindex="0" aria-label="Conversation"></div>
+<button id="jump" hidden title="Jump to bottom" aria-label="Jump to bottom">↓</button>
+</div>
 <div id="notice" role="status" hidden></div>
 <div id="review" role="region" aria-label="Approval request" hidden>
 <div id="reviewBody">

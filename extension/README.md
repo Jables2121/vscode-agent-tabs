@@ -6,7 +6,7 @@ Free, independent preview for desktop VS Code 1.106+ and the official OpenAI Cod
 
 1. In a trusted local folder, run **Saved Chats: Open Sidebar** from the Command Palette.
 2. Click a conversation to switch to it, or middle-click to open a background tab and keep browsing the list. Middle-clicking an open chat leaves its tab in place.
-3. Switch tabs by title. The star pins a conversation at the top of the list. Closing a tab leaves the original chat intact.
+3. Switch tabs by title, drag to reorder, or middle-click to close an idle tab. Right-click for Rename, Pin, Archive and Close. Renaming changes the title in Codex. Pinning moves the chat to the top of the list.
 4. Use the refresh arrow for changes made in the official extension. Use **Open in Codex** for the official interface. That shortcut depends on the installed extension's local URI handler.
 
 The chat list defaults to **A–Z** by title. Choose **Recent** beside the folder filter to sort by last activity. Saved Chats remembers the sort order per workspace. Pinned chats stay first, and sorting leaves open tabs in place.
@@ -16,6 +16,11 @@ Choose **Archive** beside the star and confirm to move a conversation into the C
 Saved Chat Tabs lets you read chats across workspaces. To keep commands and edits in the intended project, replies require the chat’s working folder to be inside the workspace or explicitly confirmed for this chat. **Open folder** opens the original folder in a new VS Code window, shows Saved Chats and selects the same conversation. Trust the folder if prompted and appropriate. The request expires after two minutes and uses extension storage. Drafts stay in the original window. If a turn is still running elsewhere, wait for it to finish and select **Retry**.
 
 ## Scope
+
+- **This workspace** includes chats whose working folder is an open VS Code folder or a subfolder. Confirming an outside folder for replies leaves it under **All folders**.
+- **Ctrl+F** searches loaded conversation text. Enter and Shift+Enter move between matches. Escape closes search. Use **Load earlier messages** for older turns. The down arrow returns to the latest message.
+- Hover over a message for its local timestamp when available. Older messages can use the start or end time of their turn. The copy button beneath a reply copies the Markdown source.
+- The composer grows with the draft up to 35% of the panel height. Draft text is saved locally per workspace and chat. Attachments, pasted screenshots and queued follow-ups stay in memory only.
 
 - During a reply, **Thinking** and tool activity appear below the latest message. Consecutive commands share a count. Completed turns keep these summaries inside **Worked for**.
 
@@ -43,7 +48,7 @@ Saved Chat Tabs lets you read chats across workspaces. To keep commands and edit
 - **Ask for approval** requests manual review. **Approve for me** routes review to Codex. Saved Chats remembers this choice per chat in the current workspace. Remaining command and file requests appear above the composer. Expand **Full command** to inspect the exact command, then choose **Allow once** or **Decline**. Unsupported requests are declined. Neither mode enables full access.
 - **Microphone** starts Windows desktop speech recognition after confirmation. Speak one phrase and review the resulting draft. Click again to cancel. If unavailable, focus the draft and press Win+H for Windows voice typing.
 - **Send** or Ctrl+Enter resumes that same thread through the installed Codex backend. Send only from the original trusted project. Let any active work finish first. Avoid working on one thread in two clients simultaneously. If the official client holds a thread lock, continue there. A turn may run commands and change files under your existing Codex configuration. Replying requires ChatGPT auth, the OpenAI provider and a supported sandbox. Keep using the official extension if the backend cannot resume the thread here.
-- The extension starts the bundled Codex app server over standard input/output when its view opens. It does not read auth files, change config, import or export your history, connect to a third-party service, install packages, or collect telemetry. The official Codex server handles account, history, tools and model access. VS Code workspace state contains tab and pin IDs. Drafts live in memory and do not survive a window reload.
+- The extension starts the bundled Codex app server over standard input/output when its view opens. It does not read auth files, change config, import or export your history, connect to a third-party service, install packages, or collect telemetry. The official Codex server handles account, history, tools and model access. VS Code workspace state contains tab and pin IDs, preferences and unsent draft text.
 - To remove, uninstall Saved Chat Tabs. No edits to settings.json are needed. All extension source is plain text in the VSIX archive.
 
 ## Verification

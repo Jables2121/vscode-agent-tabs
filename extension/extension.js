@@ -191,7 +191,7 @@ function activate(ctx){
   function folderInfo(t,cwd){
     const saved=savedFolder(t.id);
     const roots=sameFolder(saved?.cwd,cwd)?[cwd,...saved.roots.filter(r=>!sameFolder(r,cwd))]:[cwd];
-    return {cwd,roots,local:allowedFolder(t.id,cwd)};
+    return {cwd,roots,inWorkspace:inProject(cwd),local:allowedFolder(t.id,cwd)};
   }
   async function actualFolder(s,t){
     const {thread}=await s.call('thread/read',{threadId:t.id,includeTurns:false});
@@ -215,6 +215,7 @@ function activate(ctx){
     threads=next;
     const selectId=chat?.local&&sameFolder(target.cwd,chat.cwd)?chat.id:undefined;
     const delivered=await post('list',{items:[...threads.values()],restore:restore?ctx.workspaceState.get('layout',{}):null,
+      drafts:restore?[...threads.keys()].map(id=>[id,ctx.workspaceState.get('draft.'+id)]).filter(([,text])=>text):[],
       running:[...running.keys()],turns:[...running].map(([id,t])=>[id,t.accepted?t.turnId:null]),
       selectId,missing:!!target&&!selectId,version:require('./package.json').version});
     if(delivered!==false&&view&&destination===target)destination=undefined;
@@ -555,6 +556,22 @@ function activate(ctx){
     if(m.type==='send'&&typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths,m.images);
     if(!threads.has(id))return;
     switch(m.type){
+      case 'draft':
+        if(typeof m.text==='string')return ctx.workspaceState.update('draft.'+id,m.text||undefined);
+        break;
+      case 'copy':
+        if(typeof m.text==='string')await vscode.env.clipboard.writeText(m.text);
+        break;
+      case 'rename':{
+        checkLocal();
+        const t=threads.get(id);
+        const name=(await vscode.window.showInputBox({title:'Rename Codex chat',value:t.title,
+          prompt:'This changes the title in Codex as well as Saved Chats.'}))?.trim();
+        if(!name||name===t.title||!threads.has(id)||moving.has(id))return;
+        const s=await ensure();
+        await s.call('thread/name/set',{threadId:id,name});
+        return refresh(false);
+      }
       case 'read':return read(id,m.more);
       case 'workspace':return changeWorkspace(id);
       case 'openFolder':{

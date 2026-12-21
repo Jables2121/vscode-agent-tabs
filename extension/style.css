@@ -62,6 +62,16 @@ input{flex:1}
 #folder::after{content:' ⌄';color:var(--dim)}
 #meta,footer{gap:4px;justify-content:space-between}
 #meta{padding:5px 8px 5px 14px;border-bottom:1px solid var(--border)}
+#historyPane{display:flex;flex-direction:column;flex:1;min-height:0;position:relative}
+#jump{position:absolute;bottom:9px;align-self:center;border-radius:50%;width:32px;height:32px;background:var(--box);border:1px solid var(--border);box-shadow:0 2px 6px #0003;font-size:16px}
+#tabMenu{position:fixed;z-index:10;bottom:auto;width:min(170px,95vw);padding:5px;border-radius:10px}
+.tab.drop{outline:1px solid var(--accent);outline-offset:-1px}
+#findBar{display:flex;align-items:center;gap:4px;padding:6px 9px}
+#query{flex:1;border:1px solid var(--border);background:var(--box)}
+::highlight(results){background:var(--vscode-editor-findMatchHighlightBackground,#ffbf0055)}
+::highlight(currentMatch){background:var(--vscode-editor-findMatchBackground,#cc7700);color:var(--text)}
+.copyReply{display:block;color:var(--dim);font-size:15px;margin-top:5px;padding:2px 5px}
+.copyReply::before{content:'⧉'}
 #log{overflow:auto;flex:1;padding:6px 15px 12px;overflow-wrap:anywhere;scrollbar-gutter:stable}
 article{margin:20px auto;line-height:1.58}
 .you,.changes{white-space:pre-wrap}
@@ -140,7 +150,7 @@ code{padding:1px 5px;background:color-mix(in srgb,var(--text) 10%,transparent);c
 #reset{color:var(--dim)}
 #composer{position:relative;border:1px solid color-mix(in srgb,var(--text) 13%,transparent);border-radius:21px;background:var(--box);margin:0 8px 15px;padding:7px;flex:none}
 #composer:focus-within{border-color:color-mix(in srgb,var(--text) 32%,transparent)}
-textarea{width:100%;resize:none;min-height:48px;max-height:35vh;display:block;padding:7px 5px;field-sizing:content}
+textarea{width:100%;resize:none;min-height:48px;max-height:35vh;display:block;padding:7px 5px;field-sizing:content;overflow-y:auto;line-height:1.5}
 textarea:focus-visible{outline:0}
 footer{padding:3px 3px 1px 6px}
 #send{background:var(--accent);color:var(--vscode-button-foreground,#fff);padding:0;width:28px;height:28px;border-radius:50%;font-size:18px}

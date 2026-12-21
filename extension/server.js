@@ -143,11 +143,11 @@ function messages(turns){
           }else if(y.type==='text')parts.push(y.text||'');
           else parts.push(y.text||y.name||'['+y.type+']');
         }
-        rows.push({who:'You',text:parts.filter(Boolean).join('\n'),images});
+        rows.push({who:'You',text:parts.filter(Boolean).join('\n'),images,time:x.createdAt??t.startedAt});
       }
       if(x.type==='agentMessage'&&x.text){
         if(x.phase==='commentary')steps.push({text:x.text});
-        else answers.push({who:'Codex',text:x.text});
+        else answers.push({who:'Codex',text:x.text,time:x.createdAt??t.completedAt});
       }
       if(x.type==='commandExecution'){
         if(x.status==='failed'||(typeof x.exitCode==='number'&&x.exitCode!==0))steps.push({label:'Command failed'});
