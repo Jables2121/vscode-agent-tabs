@@ -17,6 +17,8 @@ Saved Chat Tabs lets you read chats across workspaces. To keep commands and edit
 
 ## Scope
 
+- The folder above the conversation shows the chat’s working directory. Windows drive letters appear in uppercase. This changes only the display and leaves the original folder and workspace checks intact.
+
 - While Codex works, typing or pasting an image changes Stop to a send arrow. **Enter** or the arrow queues a follow-up above Weekly. **Shift+Enter** inserts a line break. Choose **Steer** to deliver a row immediately into the running turn. Otherwise queued messages run one per successful turn in order, even when you switch tabs. Click the text to return a row to an empty composer, the up arrow to move it first, or the trash icon to remove it. Stop and errors pause pending rows for manual sending. Queues stay in memory until reload. Approval requests still require a separate decision.
 
 - Sent screenshots appear as right-aligned thumbnails. Click to preview, click the preview to zoom, and press Escape to close. Reopened chats can display images when Codex returns embedded image data. External URLs and local paths in saved messages are never loaded automatically.

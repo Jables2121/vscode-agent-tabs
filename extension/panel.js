@@ -1,6 +1,9 @@
 'use strict';
 const api=acquireVsCodeApi();
 const el=id=>document.getElementById(id);
+function displayFolder(path=''){
+  return (path||'').replace(/^[a-z](?=:(?:[\\/]|$))/,letter=>letter.toUpperCase());
+}
 const tell=(type,data={})=>api.postMessage({type,...data});
 const state=new Map();
 let chats=new Map(),tabs=[],pins=[],active=null,picker=true,ready=false;
@@ -184,10 +187,11 @@ function results(){
     area.append(node('div','group',(pinned?'Pinned':alphabetical?'A–Z':'Recent')+'  ·  '+group.length));
     for(const t of group){
       const row=node('div','row'+(tabs.includes(t.id)?' open':''));
-      const b=archived?node('div','entry'):button('',t.title+' — '+t.cwd,()=>openTab(t.id),'entry');
-      b.title=t.title+' — '+t.cwd;
+      const folder=displayFolder(t.cwd),title=t.title+' — '+folder;
+      const b=archived?node('div','entry'):button('',title,()=>openTab(t.id),'entry');
+      b.title=title;
       const dt=t.updated?new Date(t.updated*1000).toLocaleDateString(undefined,{month:'short',day:'numeric'}):'';
-      const name=t.cwd.split(/[\\/]/).filter(Boolean).pop()||'Local';
+      const name=folder.split(/[\\/]/).filter(Boolean).pop()||'Local';
       b.append(node('span','title',(item(t.id).busy?'◌ ':'')+t.title),node('span','sub',name+'  ·  '+dt));
       row.append(b);
       if(!archived)row.append(button(pinned?'★':'☆',(pinned?'Unpin ':'Pin ')+t.title,()=>pin(t.id),'star'+(pinned?' pinned':'')));
@@ -211,7 +215,7 @@ function showReview(st){
   el('reviewTitle').textContent=(r.command?'Allow this command?':'Allow these file changes?')+
     (st.reviews.length>1?' ('+st.reviews.length+' pending)':'');
   el('reasonText').textContent=r.reason||'Review the requested action before continuing.';
-  el('reviewFolder').textContent=[r.cwd,r.host].filter(Boolean).join('\n');
+  el('reviewFolder').textContent=[displayFolder(r.cwd),r.host].filter(Boolean).join('\n');
   el('reviewLabel').textContent=r.command?'Full command':'Affected files';
   el('reviewAction').textContent=r.action;
   el('reviewDetails').open=!r.command||!r.reason;
@@ -228,7 +232,8 @@ function showReview(st){
 function controls(){
   if(!active||picker)return;
   const t=chats.get(active),st=item(active);
-  el('folder').textContent=t.cwd;el('folder').title=t.cwd;
+  const folder=displayFolder(t.cwd);
+  el('folder').textContent=el('folder').title=folder;
   el('pin').textContent=pins.includes(active)?'★ Pinned':'☆ Pin';
   el('official').disabled=st.busy;
   showReview(st);
@@ -242,10 +247,10 @@ function controls(){
     const open=!t.local&&t.cwd;
     el('lockTitle').textContent=!t.local?'This chat belongs to another workspace':
       st.external?'This chat is active elsewhere':'This chat is read-only';
-    el('lockDetail').textContent=open?'To reply, open '+t.cwd:
+    el('lockDetail').textContent=open?'To reply, open '+folder:
       !t.local?'The original folder is unavailable.':st.external?'Wait for the current turn to finish, then retry.':'Replies require an OpenAI chat.';
     action.textContent=open?'Open folder':'Retry';
-    action.title=open?'Open '+t.cwd+' in a new VS Code window':'Refresh this chat';
+    action.title=open?'Open '+folder+' in a new VS Code window':'Refresh this chat';
     action.onclick=()=>open?tell('openFolder',{id:t.id}):el('refresh').click();
   }
   const note=st.note;
