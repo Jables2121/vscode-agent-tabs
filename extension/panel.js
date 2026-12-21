@@ -253,7 +253,8 @@ function controls(){
   draft.disabled=!!locked||st.messages===null||st.readFailed;
   const content=hasDraft(st),stop=st.busy&&!content;
   const send=el('send');
-  send.textContent=stop?'■':'↑';
+  send.className=stop?'stop':'';
+  send.textContent=stop?'':'↑';
   send.title=stop?'Stop':st.busy?'Queue follow-up (Enter)':'Send (Enter) · Shift+Enter for a new line';
   send.setAttribute('aria-label',send.title);
   choice.disabled=st.busy||!models.length;
