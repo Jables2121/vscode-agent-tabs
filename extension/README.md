@@ -13,7 +13,7 @@ The chat list defaults to **A–Z** by title. Choose **Recent** beside the folde
 
 Choose **Archive** beside the star and confirm to move a conversation into the Codex archive. This closes its tab and removes its pin. To bring it back, select **Archived** from the **All folders** dropdown, choose **Restore** and confirm. Switch back to **All folders** to open it. These actions use Codex's archive across workspaces. Closing a tab alone never archives it.
 
-Saved Chat Tabs lets you read chats across workspaces. To keep commands and edits in the intended project, replies require the chat’s working folder to be inside one of the current workspace folders. **Open folder** opens the original local folder in a new VS Code window. Select the chat there to continue. If a turn is still running elsewhere, wait for it to finish and select **Retry**.
+Saved Chat Tabs lets you read chats across workspaces. To keep commands and edits in the intended project, replies require the chat’s working folder to be inside one of the current workspace folders. **Open folder** opens the original folder in a new VS Code window, shows Saved Chats and selects the same conversation. Trust the folder if prompted and appropriate. The request expires after two minutes and uses extension storage. Drafts stay in the original window. If a turn is still running elsewhere, wait for it to finish and select **Retry**.
 
 ## Scope
 

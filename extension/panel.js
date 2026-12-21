@@ -422,6 +422,12 @@ window.addEventListener('message',e=>{
     tabs=tabs.filter(k=>chats.has(k));pins=pins.filter(k=>chats.has(k));
     if(!tabs.includes(active)){active=tabs[0]||null;picker=!active||picker}
     for(const k of m.running||[])item(k).busy=true;
+      if(m.selectId&&chats.has(m.selectId)){
+        if(!tabs.includes(m.selectId))tabs.push(m.selectId);
+        active=m.selectId;picker=false;item(active).unread=false;save();
+      }else if(m.missing){
+        picker=true;banner('This chat was not found in this folder. Check your Codex account and refresh the chat list.');
+      }
     if(active&&!picker&&!item(active).busy)request(active);
     paint();return;
   }

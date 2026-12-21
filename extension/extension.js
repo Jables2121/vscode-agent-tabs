@@ -2,7 +2,7 @@
 const vscode=require('vscode');
 const fs=require('node:fs');
 const path=require('node:path');
-const {randomBytes}=require('node:crypto');
+const {randomBytes,createHash}=require('node:crypto');
 const {execFile}=require('node:child_process');
 const speechScript=`
 $ErrorActionPreference='Stop'
@@ -79,6 +79,47 @@ function activate(ctx){
     }).catch(()=>{if(current()){models=[];post('models',{models})}});
   }
   let connection,connecting,view,threads=new Map(),loading=0;
+  let destination,checking=false;
+  // Only share a short-lived thread ID between windows. Never write into the project.
+  function requestFile(cwd){
+    const dir=path.resolve(cwd);
+    const key=createHash('sha256').update(process.platform==='win32'?dir.toLowerCase():dir).digest('hex');
+    return path.join(ctx.globalStorageUri.fsPath,'open-'+key+'.json');
+  }
+  async function openWorkspace(cwd,id){
+    const file=requestFile(cwd),token=randomBytes(12).toString('hex');
+    await fs.promises.mkdir(path.dirname(file),{recursive:true});
+    const temp=file+'.'+token;
+    try{
+      await fs.promises.writeFile(temp,JSON.stringify({id,token,expires:Date.now()+120000}),{flag:'wx'});
+      await fs.promises.rename(temp,file);
+      await vscode.commands.executeCommand('vscode.openFolder',vscode.Uri.file(cwd),true);
+    }catch(e){
+      await fs.promises.unlink(temp).catch(()=>{});
+      const data=await fs.promises.readFile(file,'utf8').catch(()=>null);
+      if(data&&JSON.parse(data).token===token)await fs.promises.unlink(file).catch(()=>{});
+      throw e;
+    }
+  }
+  async function checkDestination(){
+    if(checking||!vscode.workspace.isTrusted||vscode.env.remoteName||folders().length!==1)return;
+    checking=true;
+    try{
+      const cwd=folders()[0],file=requestFile(cwd);
+      const claimed=file+'.'+randomBytes(12).toString('hex');
+      try{await fs.promises.rename(file,claimed)}catch(e){if(e.code==='ENOENT')return;throw e}
+      let data;
+      try{data=JSON.parse(await fs.promises.readFile(claimed,'utf8'))}
+      finally{await fs.promises.unlink(claimed).catch(()=>{})}
+      if(!(data.expires>Date.now())||typeof data.id!=='string'||!inProject(cwd))return;
+      destination={id:data.id,cwd};
+      const existing=view;
+      await vscode.commands.executeCommand('savedChatTabs.panel.focus');
+      if(existing&&existing===view&&destination)await refresh(true);
+    }catch(e){
+      vscode.window.showWarningMessage('Saved Chats could not open the requested chat. '+e.message);
+    }finally{checking=false}
+  }
   let archived=new Map(),archiveEpoch=0;
   const moving=new Set();
   const running=new Map(), loaded=new Set(),limits=new Map();
@@ -115,7 +156,12 @@ function activate(ctx){
     const next=new Map(found.map(t=>[t.id,{...t,local:inProject(t.cwd)}]));
     for(const id of running.keys())if(!next.has(id)&&threads.has(id))next.set(id,threads.get(id));
     threads=next;
-    post('list',{items:[...threads.values()],restore:restore?ctx.workspaceState.get('layout',{}):null,running:[...running.keys()]});
+    const target=destination;
+    const chat=target&&threads.get(target.id);
+    const selectId=chat?.local&&path.relative(target.cwd,chat.cwd)===''?chat.id:undefined;
+    const delivered=await post('list',{items:[...threads.values()],restore:restore?ctx.workspaceState.get('layout',{}):null,
+      running:[...running.keys()],selectId,missing:!!target&&!selectId});
+    if(delivered!==false&&view&&destination===target)destination=undefined;
   }
   async function loadArchive(){
     const epoch=++archiveEpoch;
@@ -269,7 +315,7 @@ function activate(ctx){
         if(inProject(cwd))return refresh(false);
         if(!path.isAbsolute(cwd)||/^[\\/]{2}/.test(cwd)||!(await fs.promises.stat(cwd).catch(()=>null))?.isDirectory())
           throw Error('The original folder is unavailable. Check its location and refresh Saved Chats.');
-        return vscode.commands.executeCommand('vscode.openFolder',vscode.Uri.file(cwd),true);
+        return openWorkspace(cwd,id);
       }
       case 'send':if(typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths);break;
       case 'attach':return attach(id,m.folder===true);
@@ -303,6 +349,7 @@ function activate(ctx){
   function dispose(){stopVoice();const s=connection;connection=undefined;s?.dispose();loaded.clear();running.clear()}
   ctx.subscriptions.push(
     {dispose},
+    vscode.window.onDidChangeWindowState(state=>{if(state.focused)checkDestination()}),
     vscode.commands.registerCommand('savedChatTabs.show',()=>vscode.commands.executeCommand('savedChatTabs.panel.focus')),
     vscode.window.registerWebviewViewProvider('savedChatTabs.panel',{
       resolveWebviewView(v){
@@ -318,5 +365,7 @@ function activate(ctx){
       }
     },{webviewOptions:{retainContextWhenHidden:true}})
   );
+  // Focusing a view can itself wait for activation to finish.
+  void checkDestination();
 }
 module.exports={activate};
