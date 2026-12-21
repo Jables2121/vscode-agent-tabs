@@ -142,7 +142,10 @@ el('savePrefs').onclick=()=>{
   paint();
 };
 function defaults(id,st){
-  if(!st.customModel){st.model=prefs.model||undefined;st.effort=prefs.effort||undefined}
+  if(!st.customModel){
+    st.model=prefs.model||undefined;
+    st.effort=st.model&&['low','medium','high','xhigh','ultra'].includes(prefs.effort)?prefs.effort:undefined;
+  }
   st.reviewer=manualReview.has(id)?'user':autoReview.has(id)?'auto_review':prefs.reviewer||'user';
 }
 for(const [id,reviewer] of [['ask','user'],['auto','auto_review']]){
@@ -200,7 +203,7 @@ function chips(st){
     chip.disabled=!!(st.waiting||st.steering);list.append(chip);
   }
 }
-function labels(s){return s==='xhigh'?'Extra high':s.charAt(0).toUpperCase()+s.slice(1)}
+function labels(s){return s==='low'?'Light':s==='xhigh'?'Extra high':s.charAt(0).toUpperCase()+s.slice(1)}
 function fill(select,values,value){
   select.replaceChildren();
   for(const [id,label] of values){
@@ -214,7 +217,13 @@ function choices(){
   const current=chats.get(active)?.model;
   const match=models.find(x=>x.id===current);
   const resolved=selected||match||models.find(x=>x.isDefault)||models[0];
-  const name=match?.name||current||'Chat default';
+  const name=selected?.name||match?.name||current||(resolved?.isDefault?resolved.name:'Chat default');
+  // An inherited level is display information, never an implicit turn override.
+  const saved=chats.get(active)?.reasoningEffort;
+  const inherited=selected?st.effort:saved;
+  const fallback=(selected||match||(!current&&resolved?.isDefault))?resolved?.default:undefined;
+  const shown=inherited||fallback;
+  const source=inherited?(selected?'Selected level':'Chat setting'):'Model default';
   fill(model,[['','Use chat setting'],...models.map(x=>[x.id,x.name])],selected?.id||'');
   const levels=resolved?.efforts||[];
   effort.replaceChildren();
@@ -224,17 +233,18 @@ function choices(){
     const b=button(labels(level),labels(level),()=>{
       st.customModel=true;st.model=resolved.id;st.effort=level;choices();menu();choice.focus();
     });
-    b.setAttribute('aria-pressed',String(st.effort===level));effort.append(b);
+    b.setAttribute('aria-pressed',String(shown===level));effort.append(b);
   }
-  choice.textContent=selected?selected.name+(st.effort?' · '+labels(st.effort):''):name;
-  choice.title=models.length?'Choose model and reasoning for this chat':'Models unavailable. Refresh to retry.';
+  const detail=shown?labels(shown)+(inherited?'':' (default)'):'Default';
+  choice.textContent=name+' · '+detail;
+  choice.title=choice.textContent+' — '+(models.length?(shown?source:'No reasoning level reported'):'Models unavailable. Refresh to retry.');
   choice.disabled=!models.length||st.busy;
   if(choice.disabled)toggleSettings(false);
 }
 model.onchange=()=>{
   item(active).customModel=true;
   const st=item(active),m=models.find(x=>x.id===model.value);
-  st.model=m?.id;st.effort=m?.efforts.includes(m.default)?m.default:m?.efforts[0];choices();
+  st.model=m?.id;st.effort=m?.efforts.includes(m.default)?m.default:undefined;choices();
 };
 document.onclick=e=>{if(!menus.some(([a,b])=>el(a).contains(e.target)||el(b).contains(e.target)))menu()};
 const tabMenu=el('tabMenu');
@@ -1224,7 +1234,7 @@ window.addEventListener('message',e=>{
   if(m.type==='history'){
     if(m.marks)st.marks=new Set(m.marks);
     if(st.busy){st.loading=false;return}
-    if(m.folder&&chats.has(id))Object.assign(chats.get(id),m.folder);
+    if(m.folder&&chats.has(id)){Object.assign(chats.get(id),m.folder);if(shown)choices()}
     if(shown&&st.messages)storeScroll();
     st.loading=false;st.readFailed=false;st.messages=m.messages;st.more=m.more;st.external=m.active;st.live.clear();
     if(st.advance){

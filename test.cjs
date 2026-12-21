@@ -39,7 +39,7 @@ class FakeServer {
   dispose(){}
   async call(name,p={}){
     switch(name){
-      case 'model/list':return {data:[{model:'test',displayName:'Example',supportedReasoningEfforts:['low','medium','high','xhigh'].map(reasoningEffort=>({reasoningEffort})),defaultReasoningEffort:'low'},{model:'hidden',hidden:true}]};
+      case 'model/list':return {data:[{model:'test',displayName:'Example',supportedReasoningEfforts:['max','ultra','low','persistent','medium','high','xhigh'].map(reasoningEffort=>({reasoningEffort})),defaultReasoningEffort:'low'},{model:'hidden',hidden:true}]};
       case 'account/rateLimits/read':return {rateLimits:{primary:{windowDurationMins:300,usedPercent:92},secondary:{windowDurationMins:10080,usedPercent:14,resetsAt:1800000000}}};
       case 'thread/list':{
         const items=sample.filter(t=>archivedIds.has(t.id)===p.archived);
@@ -371,8 +371,22 @@ function stubTurn(){
   assert.equal(get('remaining').textContent,'73% remaining');
   get('choice').click();assert(!get('settings').hidden);assert.equal(get('model').children.length,2);
   const level=s=>get('effort').children.find(n=>n.textContent===s);
+  const offered=['Light','Medium','High','Extra high','Ultra'];
+  assert.deepEqual(get('effort').children.filter(n=>n.tagName==='button').map(n=>n.textContent),offered);
+  sample[0].model='test';sample[0].reasoningEffort='ultra';
+  await listeners.at(-1)({type:'read',id:'0'});
+  assert.equal(get('choice').textContent,'Example · Ultra');
+  assert.equal(level('Ultra')['aria-pressed'],'true');assert.equal(get('model').value,'');
+  sample[0].reasoningEffort=null;
+  await listeners.at(-1)({type:'read',id:'0'});
+  assert.equal(get('choice').textContent,'Example · Light (default)');
   level('Medium').click();assert(get('choice').textContent.includes('Medium'));
-  get('model').value='test';get('model').onchange();assert.equal(level('Low')['aria-pressed'],'true');
+  sample[0].reasoningEffort='high';
+  await listeners.at(-1)({type:'read',id:'0'});
+  assert.equal(get('choice').textContent,'Example · Medium');
+  get('model').value='';get('model').onchange();assert.equal(level('High')['aria-pressed'],'true');
+  get('model').value='test';get('model').onchange();assert.equal(level('Light')['aria-pressed'],'true');
+  console.log('Saved reasoning, labeled fallback, five supported levels and tab precedence passed');
   level('Extra high').click();assert(get('choice').textContent.includes('Extra high'));
   level('High').click();
   tab(1).click();assert.equal(get('model').value,'');tab(0).click();assert.equal(level('High')['aria-pressed'],'true');
@@ -648,6 +662,8 @@ function stubTurn(){
   get('refresh').click();await wait(()=>fake!==idleServer);
   console.log('Idle writer handoff, active turn protection, conflict recovery and draft retention passed');
   get('preferences').click();get('groupBy').value='category';get('defaultModel').value='test';
+  get('defaultModel').onchange();
+  assert.deepEqual(get('defaultEffort').children.slice(1).map(n=>n.textContent),offered);
   get('defaultEffort').value='high';get('savePrefs').click();
   get('picker').click();assert(get('results').textContent.includes('CONFIG · 1'));
   get('tabs').children[1].oncontextmenu({preventDefault(){}});

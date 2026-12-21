@@ -2,6 +2,7 @@
 
 Versions 0.1.0 through 0.1.27 were reconstructed from retained VSIX packages. Each snapshot preserves the shipped extension files. Commit dates record the import. The current build scripts, tests and development documentation are included at the end of the history.
 
+- **0.1.28** — Show the saved reasoning level when opening a chat and match the five Codex reasoning choices.
 - **0.1.27** — Rename the extension to Agent Tabs and the sidebar to Agents.
 - **0.1.26** — Restore context usage across reloads.
 - **0.1.25** — Continue bulleted and numbered lists in the composer.

@@ -89,7 +89,7 @@ function visible(t){
 }
 function info(t){
   return {id:t.id,title:(t.name||t.preview||'Untitled chat').replace(/\s+/g,' ').trim().slice(0,160),
-    cwd:t.cwd||'',model:t.model||'',provider:t.modelProvider,updated:t.updatedAt||0};
+    cwd:t.cwd||'',model:t.model||'',reasoningEffort:t.reasoningEffort,provider:t.modelProvider,updated:t.updatedAt||0};
 }
 async function list(server,archived=false){
   let cursor;const seen=new Set(), found=new Map();

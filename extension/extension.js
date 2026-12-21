@@ -144,7 +144,8 @@ function activate(ctx){
       if(!current())return;
       models=r.data.filter(x=>!x.hidden&&x.model).map(x=>({
         id:x.model,name:x.displayName||x.model,default:x.defaultReasoningEffort,isDefault:x.isDefault,
-        efforts:(x.supportedReasoningEfforts||[]).map(e=>e.reasoningEffort)
+        efforts:['low','medium','high','xhigh','ultra'].filter(level=>
+          x.supportedReasoningEfforts?.some(e=>e.reasoningEffort===level))
       }));
       post('models',{models});
     }).catch(()=>{if(current()){models=[];post('models',{models})}});
@@ -310,7 +311,7 @@ function activate(ctx){
       else if(!t.empty)freshChats.delete(id);
     }
     if(silent&&!destination){
-      const summary=map=>JSON.stringify([...map.values()].map(t=>[t.id,t.title,t.updated,t.listed]));
+      const summary=map=>JSON.stringify([...map.values()].map(t=>[t.id,t.title,t.updated,t.listed,t.model,t.reasoningEffort]));
       if(summary(next)===summary(threads))return;
     }
     const target=destination;
@@ -489,6 +490,8 @@ function activate(ctx){
         });
       }
       const folder=folderInfo(t,localPath(current.cwd));
+      folder.model=current.model||t.model;
+      folder.reasoningEffort=current.reasoningEffort===undefined?t.reasoningEffort:current.reasoningEffort;
       Object.assign(t,folder);
       post('history',{id,...data,folder,marks:ctx.workspaceState.get('marks.'+id,[]),more:data.more&&n<300});
     }else if(!running.has(id)&&threads.has(id))return read(id,more);
@@ -809,7 +812,7 @@ function activate(ctx){
       if(!id||id===source)throw Error('Codex did not return a new chat.');
       validateResume(res,id,cwd,roots);
       const t={id,title:source?'Fork · '+origin.title:'New chat',provider:'openai',model:res.model,
-        cwd,listed:cwd,roots,inWorkspace:true,local:true,empty:!source,updated:Date.now()/1000};
+        reasoningEffort:res.reasoningEffort??res.thread.reasoningEffort,cwd,listed:cwd,roots,inWorkspace:true,local:true,empty:!source,updated:Date.now()/1000};
       loaded.set(id,{cwd,roots,model:res.model});freshChats.set(id,t);threads.set(id,t);
       writers.add(s);
       scheduleRelease();
