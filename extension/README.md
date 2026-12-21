@@ -9,6 +9,8 @@ Free, independent preview for desktop VS Code 1.106+ and the official OpenAI Cod
 3. Switch tabs by title. The star pins a conversation at the top of the list. Closing a tab leaves the original chat intact.
 4. Use the refresh arrow for changes made in the official extension. Use **Open in Codex** for the official interface. That shortcut depends on the installed extension's local URI handler.
 
+Saved Chat Tabs lets you read chats across workspaces. To keep commands and edits in the intended project, replies require the chat’s working folder to be inside one of the current workspace folders. **Open folder** opens the original local folder in a new VS Code window. Select the chat there to continue. If a turn is still running elsewhere, wait for it to finish and select **Retry**.
+
 ## Scope
 
 - The list comes from the local Codex app server. It requests non-archived interactive threads for the current account, hides subagent and Guardian entries, and shows up to about 2,000 recent chats across folders. **This workspace** narrows the list. Only chats returned by the local server are available. There is no Claude integration.

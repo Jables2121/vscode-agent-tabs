@@ -215,6 +215,14 @@ function activate(ctx){
     if(!threads.has(id))return;
     switch(m.type){
       case 'read':return read(id,m.more);
+      case 'openFolder':{
+        checkLocal();
+        const cwd=threads.get(id).cwd;
+        if(inProject(cwd))return refresh(false);
+        if(!path.isAbsolute(cwd)||/^[\\/]{2}/.test(cwd)||!(await fs.promises.stat(cwd).catch(()=>null))?.isDirectory())
+          throw Error('The original folder is unavailable. Check its location and refresh Saved Chats.');
+        return vscode.commands.executeCommand('vscode.openFolder',vscode.Uri.file(cwd),true);
+      }
       case 'send':if(typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths);break;
       case 'attach':return attach(id,m.folder===true);
       case 'remove':attachments.get(id)?.delete(m.path);break;

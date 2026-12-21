@@ -149,8 +149,23 @@ function controls(){
   el('folder').textContent=t.cwd;el('folder').title=t.cwd;
   el('pin').textContent=pins.includes(active)?'★ Pinned':'☆ Pin';
   el('official').disabled=st.busy;
-  const locked=!t.local||t.provider!=='openai'||st.external;
-  const note=st.note||(!t.local?'Open this folder in VS Code to reply here.':st.external?'This thread is active. Refresh when it finishes.':t.provider!=='openai'?'Only ChatGPT-backed replies are enabled.':'');
+  const locked=!st.busy&&(!t.local||t.provider!=='openai'||!!st.external);
+  el('locked').hidden=!locked;
+  el('weekly').hidden=el('composer').hidden=locked;
+  if(locked){
+    menu();
+    if(st.listening)tell('cancelVoice',{id:active});
+    const action=el('lockAction');
+    const open=!t.local&&t.cwd;
+    el('lockTitle').textContent=!t.local?'This chat belongs to another workspace':
+      st.external?'This chat is active elsewhere':'This chat is read-only';
+    el('lockDetail').textContent=open?'To reply, open '+t.cwd:
+      !t.local?'The original folder is unavailable.':st.external?'Wait for the current turn to finish, then retry.':'Replies require an OpenAI chat.';
+    action.textContent=open?'Open folder':'Retry';
+    action.title=open?'Open '+t.cwd+' in a new VS Code window':'Refresh this chat';
+    action.onclick=()=>open?tell('openFolder',{id:t.id}):el('refresh').click();
+  }
+  const note=st.note;
   el('notice').hidden=!note;el('notice').textContent=note;
   draft.disabled=!!locked||st.messages===null||st.readFailed;
   el('send').textContent=st.busy?'■':'↑';
@@ -168,7 +183,7 @@ function controls(){
   el('mic').setAttribute('aria-pressed',String(!!st.listening));
   el('mic').title=st.listening?'Cancel dictation':'Dictate with Windows';
   el('mic').setAttribute('aria-label',el('mic').title);
-  el('status').textContent=st.listening?'Listening… Click the microphone to cancel.':st.busy?st.activity:locked?'Read only':'';
+  el('status').textContent=st.listening?'Listening… Click the microphone to cancel.':st.busy?st.activity:'';
   chips(st);
 }
 function format(box,text){
@@ -246,7 +261,7 @@ function paint(){
   for(const [id,st] of state)if(st.listening&&(picker||active!==id))tell('cancelVoice',{id});
   toggleSettings(false);
   strip();el('library').hidden=!picker;el('conversation').hidden=el('composer').hidden=picker;
-  if(picker){results();return}
+  if(picker){el('weekly').hidden=false;el('locked').hidden=true;results();return}
   draft.value=item(active).draft;choices();controls();transcript();
 }
 el('picker').onclick=()=>{storeScroll();picker=!picker||!active;paint();if(picker)el('search').focus()};

@@ -1,3 +1,10 @@
+#locked{display:flex;align-items:center;gap:13px;flex:none;margin:8px 8px 15px;padding:15px 12px 15px 19px;background:var(--box);border:1px solid var(--border);border-radius:20px;font-size:12px}
+#locked svg{flex:none}
+#locked div{flex:1;min-width:0;overflow-wrap:anywhere}
+#lockTitle{display:block;font-weight:600}
+#lockDetail{display:block;color:var(--dim);margin-top:2px;max-height:15vh;overflow:auto}
+#lockAction{border-left:1px solid var(--border);padding:4px 9px 4px 16px;border-radius:0 8px 8px 0}
+@media(max-width:340px){#locked{gap:8px;padding:12px}#lockAction{padding:4px 6px 4px 9px}}
 #weekly:has(+ #composer[hidden]){margin:8px 12px 12px;padding-bottom:10px;border-radius:16px}
 :root{
   color-scheme:light dark;
