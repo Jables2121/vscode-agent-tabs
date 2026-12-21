@@ -71,6 +71,17 @@ a:hover,.file:hover{text-decoration:underline;background:none}
 .language{color:var(--dim);padding:6px 12px;font-size:.9em;border-bottom:1px solid var(--border)}
 article.you{background:var(--box);border-radius:20px;padding:10px 16px;width:fit-content;max-width:min(88%,686px);margin:40px max(0px,calc(50% - 390px)) 40px auto;text-align:left}
 article.you:first-child{margin-top:14px}
+article.you.illustrated{padding:0;background:transparent}
+.gallery{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:7px}
+.caption{margin:8px 0 0 auto;background:var(--box);border-radius:20px;padding:10px 16px;width:fit-content;max-width:100%}
+.thumb{background:var(--box);padding:0;border-radius:10px;border:1px solid var(--border);overflow:hidden;cursor:zoom-in;white-space:normal}
+.thumb:hover{border-color:var(--dim)}
+.thumb img{display:block;width:80px;height:80px;object-fit:cover}
+#viewer{border:1px solid var(--border);padding:0;background:var(--bg);color:var(--text);border-radius:12px;max-width:96vw;max-height:95vh}
+#viewer::backdrop{background:#000a}
+#dismiss{position:sticky;top:6px;float:right;right:6px;background:#181818de;color:white;border-radius:50%;width:30px;height:30px;font-size:18px;padding:0;z-index:1}
+#fullImage{display:block;clear:both;max-width:94vw;max-height:86vh;object-fit:contain;cursor:zoom-in}
+#fullImage.zoom{max-width:none;max-height:none;cursor:zoom-out}
 #previews{display:flex;gap:8px;overflow-x:auto}
 #previews:not(:empty){padding:4px 4px 8px}
 .shot{position:relative;border:1px solid var(--border);border-radius:12px;overflow:hidden;padding:0;background:var(--bg)}

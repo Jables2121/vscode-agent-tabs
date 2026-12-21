@@ -126,7 +126,17 @@ function messages(turns){
   for(const t of turns){
     const steps=[],files=new Map(),answers=[];
     for(const x of t.items||[]){
-      if(x.type==='userMessage')rows.push({who:'You',text:x.content.map(y=>y.text||y.name||'['+y.type+']').join('\n')});
+      if(x.type==='userMessage'){
+        const images=[],parts=[];
+        for(const y of x.content){
+          if(y.type==='image'||y.type==='localImage'){
+            if(typeof y.url==='string'&&/^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/]+=*$/i.test(y.url))images.push(y.url);
+            else parts.push('Image unavailable in saved history');
+          }else if(y.type==='text')parts.push(y.text||'');
+          else parts.push(y.text||y.name||'['+y.type+']');
+        }
+        rows.push({who:'You',text:parts.filter(Boolean).join('\n'),images});
+      }
       if(x.type==='agentMessage'&&x.text){
         if(x.phase==='commentary')steps.push({text:x.text});
         else answers.push({who:'Codex',text:x.text});

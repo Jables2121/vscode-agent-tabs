@@ -366,8 +366,28 @@ function editCard(files){
   head.append(node('span','editIcon','±'),info,view);
   card.append(head,...entries.map(e=>e.block),more);sync();log.append(card);
 }
-function article(who,text){
+const viewer=el('viewer'),fullImage=el('fullImage');
+fullImage.onclick=()=>fullImage.classList.toggle('zoom');
+el('dismiss').onclick=()=>viewer.close();
+viewer.onclick=e=>{if(e.target===viewer)viewer.close()};
+viewer.onclose=()=>fullImage.removeAttribute('src');
+function article(who,text,images=[]){
   const box=node('article',who.toLowerCase());
+  if(who==='You'&&images.length){
+    box.className+=' illustrated';
+    const gallery=node('div','gallery');
+    for(const [i,url] of images.entries()){
+      const thumb=button('','View screenshot '+(i+1),()=>{
+        fullImage.src=url;fullImage.className='';viewer.showModal();
+      },'thumb');
+      const img=node('img','');img.alt='Screenshot '+(i+1);img.loading='lazy';
+      img.onerror=()=>{thumb.disabled=true;thumb.textContent='Image unavailable'};
+      img.src=url;thumb.append(img);gallery.append(thumb);
+    }
+    box.append(gallery);
+    if(text.trim())box.append(node('div','caption',text));
+    log.append(box);return box;
+  }
   if(!['You','Codex'].includes(who))box.append(node('span','tag',who));
   if(who==='You'||who==='Changes')box.append(document.createTextNode(text));else format(box,text);
   log.append(box);return box;
@@ -383,7 +403,7 @@ function transcript(){
   for(const m of st.messages||[]){
     if(m.who==='Work')workRow(m);
     else if(m.who==='Changes'&&m.files?.length)editCard(m.files);
-    else article(m.who,m.text);
+    else article(m.who,m.text,m.images);
   }
   for(const live of st.live.values())live.box=article('Codex',live.text);
   log.scrollTop=st.scroll??log.scrollHeight;
@@ -511,11 +531,11 @@ window.addEventListener('message',e=>{
     st.loading=false;st.readFailed=false;st.messages=m.messages;st.more=m.more;st.external=m.active;st.live.clear();
   }
   if(m.type==='sent'){
-    if(st.images.length){
-      m.files=[...(m.files||[]),...st.images.map(()=>({name:'[image]'}))];
-      st.images=[];if(shown)previews(st);
-    }
-    st.waiting=false;st.activity='Working…';st.pending={who:'You',text:[m.text,...(m.files||[]).map(f=>f.name)].join('\n')};st.messages.push(st.pending);
+    const images=st.images.map(shot=>shot.url);
+    st.images=[];if(shown)previews(st);
+    st.waiting=false;st.activity='Working…';
+    st.pending={who:'You',images,text:[m.text,...(m.files||[]).map(f=>f.name)].join('\n')};
+    st.messages.push(st.pending);
     if(st.draft===m.text)st.draft='';
     if(shown)draft.value=st.draft;
   }

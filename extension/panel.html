@@ -6,6 +6,10 @@
 <style nonce="NONCE">/*CSS*/</style>
 </head>
 <body>
+<dialog id="viewer" aria-label="Screenshot preview">
+<button id="dismiss" aria-label="Close preview" title="Close (Esc)">×</button>
+<img id="fullImage" alt="Screenshot">
+</dialog>
 <header><button id="picker">Chats</button><div id="tabs" aria-label="Open chats"></div><button id="refresh" title="Refresh saved chats" aria-label="Refresh saved chats">↻</button></header>
 <div id="error" role="alert" hidden></div>
 <section id="library">

@@ -17,6 +17,8 @@ Saved Chat Tabs lets you read chats across workspaces. To keep commands and edit
 
 ## Scope
 
+- Sent screenshots appear as right-aligned thumbnails. Click to preview, click the preview to zoom, and press Escape to close. Reopened chats can display images when Codex returns embedded image data. External URLs and local paths in saved messages are never loaded automatically.
+
 - Paste screenshots into the message box with **Ctrl+V**. Click a thumbnail to remove it. PNG, JPEG and WebP images share a 20 MB limit per draft. They stay in memory until sent, removed or reloaded. You can send a screenshot by itself or with text.
 
 - Press **Enter** to send or **Shift+Enter** for a new line. Ctrl+Enter also sends. Saved Chats keeps the draft until Codex acknowledges the turn. If a request times out, check the conversation before retrying to avoid a duplicate.
