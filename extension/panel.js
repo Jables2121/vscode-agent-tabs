@@ -782,7 +782,54 @@ function updateJump(){el('jump').hidden=log.scrollHeight-log.scrollTop-log.clien
 log.onscroll=updateJump;
 el('jump').onclick=()=>{item(active).scroll=null;log.scrollTop=log.scrollHeight;updateJump()};
 if(typeof ResizeObserver!=='undefined')new ResizeObserver(updateJump).observe(log);
+const listLine=/^([ \t]*)([-+*•]|(\d{1,9})[.)])([ \t]+)(.*)$/;
+function fenceAfter(line,fence){
+  const marker=line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+  if(!marker)return fence;
+  if(!fence)return marker[1];
+  return marker[1].startsWith(fence)&&!marker[2].trim()?'':fence;
+}
+function userText(text){
+  let fence='';
+  return text.split('\n').map(line=>{
+    fence=fenceAfter(line,fence);
+    return fence?line:line.replace(/^([ \t]*)[-+*](?=[ \t]+)/,'$1•');
+  }).join('\n');
+}
+function currentList(field){
+  const pos=field.selectionStart;
+  if(!Number.isInteger(pos)||pos!==field.selectionEnd)return;
+  const prefix=field.value.slice(0,pos),start=prefix.lastIndexOf('\n')+1;
+  const match=prefix.slice(start).match(listLine);
+  if(!match)return;
+  let fence='';
+  for(const line of prefix.slice(0,start).split('\n'))fence=fenceAfter(line,fence);
+  if(!fence)return {match,start,pos};
+}
+function typedBullet(field,e){
+  if(e?.inputType!=='insertText'||e.data!==' '||e.isComposing)return;
+  const row=currentList(field);
+  if(row&&row.match[2]==='-'&&row.match[3]===undefined&&row.match[4]===' '&&!row.match[5])
+    field.setRangeText('• ',row.pos-2,row.pos,'end');
+}
+function continueList(field,e){
+  const row=currentList(field);
+  if(!row)return;
+  const {match,start,pos}=row;
+  const [,indent,marker,number,space,body]=match;
+  const tail=field.value.slice(pos).split('\n',1)[0];
+  if(!body.trim()&&tail.trim())return;
+  e.preventDefault();
+  if(!body.trim())field.setRangeText('',start,pos+tail.length,'end');
+  else{
+    const next=number?String(Number(number)+1)+marker.at(-1):marker;
+    field.setRangeText('\n'+indent+next+space,pos,pos,'end');
+  }
+  field.oninput();
+  if(field.selectionEnd===field.value.length)field.scrollTop=field.scrollHeight;
+}
 function article(who,text,images=[],time,questions){
+  if(who==='You')text=userText(text);
   const box=node('article',who.toLowerCase());
   if(time){
     const date=new Date(typeof time==='number'&&time<1e12?time*1000:time);
@@ -894,7 +941,7 @@ function slashMenu(st){
 function runShortcut(key){
   draft.value='';draft.oninput();shortcuts[key]();
 }
-draft.oninput=()=>{setDraft(active,draft.value);controls()};
+draft.oninput=e=>{typedBullet(draft,e);setDraft(active,draft.value);controls()};
 // Keep the newest line visible when the growing composer reaches its height limit.
 if(typeof ResizeObserver!=='undefined'){
   new ResizeObserver(()=>{
@@ -902,7 +949,8 @@ if(typeof ResizeObserver!=='undefined'){
   }).observe(draft);
 }
 draft.onkeydown=e=>{
-  if(e.key!=='Enter'||e.shiftKey||e.altKey||e.isComposing||e.keyCode===229)return;
+  if(e.key!=='Enter'||e.altKey||e.isComposing||e.keyCode===229)return;
+  if(e.shiftKey)return continueList(draft,e);
   e.preventDefault();
   if(!e.repeat&&hasDraft(item(active))&&!el('send').disabled)el('send').click();
 };
@@ -953,7 +1001,7 @@ function renderQueue(st){
     const revise=button('✎','Edit queued message',()=>{
       q.editing??=q.text;
       const field=node('textarea','inlineEdit');field.value=q.editing;
-      field.oninput=()=>{q.editing=field.value};
+      field.oninput=e=>{typedBullet(field,e);q.editing=field.value};
       const cancel=()=>{delete q.editing;controls()};
       field.setAttribute('aria-label','Queued message');
       const commit=()=>{
@@ -962,7 +1010,9 @@ function renderQueue(st){
       };
       field.onkeydown=e=>{
         if(e.key==='Escape')cancel();
-        if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();commit()}
+        if(e.key!=='Enter'||e.isComposing||e.keyCode===229||e.altKey)return;
+        if(e.shiftKey)return continueList(field,e);
+        e.preventDefault();commit();
       };
       row.replaceChildren(field,button('Save','Save edit',commit),button('×','Cancel edit',cancel));
       if(row.isConnected)field.focus();

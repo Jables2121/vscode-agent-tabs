@@ -34,6 +34,8 @@ Saved Chat Tabs lets you read chats across workspaces. To keep commands and edit
 
 ### Working with Codex
 
+- Type a hyphen and a space at the start of a line for a bullet. **Shift+Enter** continues bullets and numbered lists at the same indentation. Press it again on an empty item to leave the list. **Enter** still sends. The same list shortcuts work when editing a queued message.
+
 - Select conversation text and click **Reply to selection** to insert a quotation. On a queued row, use the pencil to edit in place, then Save or Enter. Escape cancels. Arrows reorder pending rows.
 - Type **/** for the local command menu. Use **/plan** and **/default** to switch modes for subsequent turns, **/new** or **/fork** for chats, **/model**, **/permissions** and **/settings** for controls, **/rename** for the title and **/status** for usage. Enter a command on its own.
 - For an interactive question choose an option or write an answer, then Submit or Skip. Questions included in a response can also be quoted into a draft. These controls never approve commands or edits.
