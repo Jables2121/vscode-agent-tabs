@@ -137,6 +137,7 @@ function messages(turns){
   const rows=[];
   for(const t of turns){
     const steps=[],files=new Map(),answers=[];
+    const start=rows.length;
     for(const x of t.items||[]){
       if(x.type==='userMessage'){
         const images=[],parts=[];
@@ -176,6 +177,15 @@ function messages(turns){
     rows.push(...answers);
     if(files.size)rows.push({who:'Changes',files:[...files.values()]});
     if(t.error?.message)rows.push({who:'Error',text:t.error.message});
+    let prompt=true;
+    for(const [index,row] of rows.slice(start).entries()){
+      if(!['You','Codex'].includes(row.who))continue;
+      row.key=JSON.stringify([t.id||row.time,index,row.who]);
+      if(row.who==='You'&&prompt){
+        if(t.id&&t.status!=='inProgress')row.before=t.id;
+        prompt=false;
+      }
+    }
   }
   return rows;
 }

@@ -17,6 +17,7 @@
 <label>Reasoning<select id="defaultEffort"></select></label>
 <label>Default approval<select id="defaultReview"><option value="user">Ask for approval</option><option value="auto_review">Approve for me</option></select></label>
 <label><input id="autoRefresh" type="checkbox"> Refresh idle chats every minute</label>
+<label><input id="notify" type="checkbox"> Notify me about background chats</label>
 <label><input id="protectPins" type="checkbox"> Keep pinned tabs during bulk close</label>
 <footer><button id="cancelPrefs">Cancel</button><button id="savePrefs">Save</button></footer></dialog>
 <div id="error" role="alert" hidden></div>
@@ -39,6 +40,7 @@
 <button id="closeFind" title="Close search (Esc)">×</button>
 </div>
 <div id="historyPane">
+<div id="owner" hidden><span id="ownerName"></span><button id="switchOwner">Switch window</button></div>
 <div id="log" tabindex="0" aria-label="Conversation"></div>
 <button id="jump" hidden title="Jump to bottom" aria-label="Jump to bottom">↓</button>
 </div>

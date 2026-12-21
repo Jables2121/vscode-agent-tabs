@@ -15,7 +15,7 @@ try {
   if($result){[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($result.Text)))}
 } finally {$engine.Dispose()}
 `;
-const {Server,findBinary,list,history}=require('./server');
+const {Server,findBinary,list,history,messages}=require('./server');
 function localPath(value){
   if(typeof value!=='string'||!path.isAbsolute(value))return '';
   // Windows may return a verbatim drive prefix from a canonicalized thread path.
@@ -288,7 +288,7 @@ function activate(ctx){
     threads=next;
     const selectId=chat?.local&&sameFolder(target.cwd,chat.cwd)?chat.id:undefined;
     const delivered=await post('list',{items:[...threads.values()],restore:restore?ctx.workspaceState.get('layout',{}):null,
-      prefs:ctx.workspaceState.get('preferences',{}),
+      prefs:ctx.workspaceState.get('preferences',{group:'category'}),owners:[...peers],
       drafts:restore?[...threads.keys()].map(id=>[id,ctx.workspaceState.get('draft.'+id)]).filter(([,text])=>text):[],
       running:[...running.keys()],turns:[...running].map(([id,t])=>[id,t.accepted?t.turnId:null]),
       selectId,missing:!!target&&!selectId,version:require('./package.json').version});
@@ -446,7 +446,7 @@ function activate(ctx){
     if(!running.has(id)&&threads.get(id)===t){
       const folder=folderInfo(t,localPath(current.cwd));
       Object.assign(t,folder);
-      post('history',{id,...data,folder,more:data.more&&n<300});
+      post('history',{id,...data,folder,marks:ctx.workspaceState.get('marks.'+id,[]),more:data.more&&n<300});
     }else if(!running.has(id)&&threads.has(id))return read(id,more);
   }
   function event(method,p){
@@ -467,6 +467,7 @@ function activate(ctx){
       const key=randomBytes(16).toString('hex');
       return new Promise(resolve=>{
         questions.set(key,{id,task,resolve,items:p.questions});
+        notify(id,'Waiting for an answer');
         Promise.resolve(post('question',{id,key,items:p.questions})).then(ok=>{if(ok===false)answer(key)},()=>answer(key));
       });
     }
@@ -480,6 +481,7 @@ function activate(ctx){
       const key=randomBytes(16).toString('hex');
       return new Promise(resolve=>{
         reviews.set(key,{id,task,turnId:p.turnId,cwd:t.cwd,resolve});
+        notify(id,'Approval needed');
         const request={id,key,command,reason:p.reason,action,cwd:p.cwd||t.cwd,host:p.networkApprovalContext?.host};
         Promise.resolve(post('review',request)).then(ok=>{if(ok===false)finishReview(key)},()=>finishReview(key));
       });
@@ -513,6 +515,7 @@ function activate(ctx){
     if(method==='turn/completed'&&(!task.turnId||task.turnId===p.turn.id)){
       cancelReviews(id);
       running.delete(id);
+      notify(id,p.turn.error?'Reply failed':'Turn '+p.turn.status);
       post('done',{id,status:p.turn.status,error:p.turn.error?.message});
       read(id).catch(e=>fail(e,id));refresh(false).catch(e=>fail(e));
     }
@@ -637,7 +640,103 @@ function activate(ctx){
     }
   }
   let creating=false;
-  async function createChat(source){
+  let visibleChat,disposed=false,updating=false;
+  const peers=new Map(),session=randomBytes(12).toString('hex');
+  const directory=ctx.globalStorageUri.fsPath;
+  const presence=path.join(directory,'window-'+session+'.json');
+  let published=false;
+  function syncWindows(){
+    if(updating)return updating.then(syncWindows);
+    if(disposed||!vscode.workspace.isTrusted||vscode.env.remoteName)return;
+    updating=scanWindows();
+    return updating;
+  }
+  async function scanWindows(){
+    try{
+      const ids=[...new Set([...loaded.keys(),...running.keys()])];
+      if(ids.length){
+        await fs.promises.mkdir(directory,{recursive:true});
+        await fs.promises.writeFile(presence,JSON.stringify({ids,name:vscode.workspace.name||path.basename(folders()[0]||'')||'VS Code',time:Date.now()}));
+        published=true;
+      }else if(published){
+        await fs.promises.unlink(presence).catch(()=>{});published=false;
+      }
+      const next=new Map();
+      for(const name of await fs.promises.readdir(directory).catch(()=>[])){
+        if(!/^window-[a-f0-9]{24}\.json$/.test(name))continue;
+        const file=path.join(directory,name);
+        if(file===presence)continue;
+        try{
+          const data=JSON.parse(await fs.promises.readFile(file,'utf8'));
+          if(Date.now()-data.time>12000)continue;
+          for(const id of data.ids)if(threads.has(id)&&!ids.includes(id))next.set(id,data.name);
+        }catch{} // A peer may be updating or closing.
+      }
+      if(JSON.stringify([...next])!==JSON.stringify([...peers])){
+        peers.clear();for(const [id,name] of next)peers.set(id,name);
+        post('owners',{entries:[...peers]});
+      }
+    }catch{}finally{
+      updating=false;
+      if(disposed&&published)void fs.promises.unlink(presence).catch(()=>{});
+    }
+  }
+  const heartbeat=setInterval(()=>{if(view||published||loaded.size)void syncWindows()},3000);
+  function notify(id,detail){
+    if((focused&&view?.visible&&visibleChat===id)||ctx.workspaceState.get('preferences')?.notify===false)return;
+    const title=threads.get(id)?.title||'Saved Chats';
+    void vscode.window.showInformationMessage?.(title+' · '+detail,'Open chat').then(async choice=>{
+      if(choice!=='Open chat'||disposed)return;
+      await vscode.commands.executeCommand('savedChatTabs.panel.focus');
+      post('selectChat',{id});
+    }).catch(e=>fail(e,id));
+  }
+  async function exportChat(id){
+    checkLocal();
+    const t=threads.get(id);
+    const filename=t.title.replace(/[<>:"/\\|?*\x00-\x1f]/g,' ').trim().slice(0,100)||'Chat';
+    const uri=await vscode.window.showSaveDialog({title:'Export saved conversation',filters:{Markdown:['md']},
+      defaultUri:vscode.Uri.file(path.join(folders()[0],filename+'.md'))});
+    if(!uri)return;
+    if(uri.scheme!=='file'||!uri.fsPath.toLowerCase().endsWith('.md'))throw Error('Choose a local Markdown file.');
+    const s=await ensure(),pages=[],seen=new Set();
+    let cursor;
+    do{
+      const page=await s.call('thread/turns/list',{threadId:id,limit:20,sortDirection:'desc',itemsView:'full',cursor});
+      const lines=[];
+      for(const row of messages(page.data.slice().reverse())){
+        if(!['You','Codex'].includes(row.who))continue;
+        lines.push('## '+row.who,row.text,...(row.questions||[]).map(q=>q.title));
+        if(row.images?.length)lines.push('_'+row.images.length+' image attachment(s) omitted._');
+      }
+      pages.unshift(lines.join('\n\n'));
+      cursor=page.nextCursor;
+      if(cursor&&seen.has(cursor))throw Error('Repeated history page. Export cancelled.');
+      seen.add(cursor);
+    }while(cursor);
+    checkLocal();
+    await vscode.workspace.fs.writeFile(uri,Buffer.from(['# '+t.title,...pages].join('\n\n')+'\n'));
+    vscode.window.showInformationMessage?.('Exported '+path.basename(uri.fsPath));
+  }
+  async function dropFiles(id,uris){
+    checkLocal();
+    if(!allowedFolder(id,threads.get(id).cwd)||running.get(id)?.steering)return;
+    const added=[];
+    for(const value of uris){
+      const uri=vscode.Uri.parse(value,true);
+      if(uri.scheme!=='file'||uri.authority||!path.isAbsolute(uri.fsPath)||/^[\\/]{2}/.test(uri.fsPath))
+        throw Error('Drop local files or folders only.');
+      const file=uri.fsPath,stat=await fs.promises.stat(file);
+      if(!stat.isFile()&&!stat.isDirectory())throw Error('Unsupported file type.');
+      added.push({path:file,name:path.basename(file),folder:stat.isDirectory(),image:stat.isFile()&&/\.(png|jpe?g|webp)$/i.test(file)});
+    }
+    if(!added.length)return;
+    if(await vscode.window.showWarningMessage('Attach dropped items to '+threads.get(id).title+'?',{modal:true,detail:added.map(f=>f.path).join('\n')},'Attach')!=='Attach')return;
+    const entries=attachments.get(id)||new Map();
+    for(const file of added)entries.set(file.path,file);
+    attachments.set(id,entries);post('attachments',{id,files:[...entries.values()]});
+  }
+  async function createChat(source,beforeTurnId,draft){
     if(creating)return;
     creating=true;
     try{
@@ -657,6 +756,10 @@ function activate(ctx){
         if(!sameFolder(current.cwd,cwd)||current.status?.type==='active')throw Error('Refresh the chat and wait for it to finish first.');
       }
       const args={cwd,runtimeWorkspaceRoots:roots,modelProvider:'openai',approvalPolicy:'on-request'};
+      if(beforeTurnId){
+        if(!source||typeof beforeTurnId!=='string'||typeof draft!=='string')throw Error('Invalid branch point.');
+        args.beforeTurnId=beforeTurnId;
+      }
       const res=source?await s.call('thread/fork',{...args,threadId:source,excludeTurns:true,deferGoalContinuation:true}):await s.call('thread/start',args);
       const id=res.thread?.id;
       if(!id||id===source)throw Error('Codex did not return a new chat.');
@@ -666,11 +769,13 @@ function activate(ctx){
       loaded.set(id,{cwd,roots,model:res.model});freshChats.set(id,t);threads.set(id,t);
       writers.add(s);
       scheduleRelease();
-      post('created',{chat:t});
+      post('created',{chat:t,draft:beforeTurnId?draft:undefined});
     }finally{creating=false}
   }
   async function handle(m){
     const id=m.id;
+    if(m.type==='visible'){visibleChat=id;return}
+    if(m.type==='windows')return syncWindows();
     if(m.type==='decision'){
       if(reviews.get(m.key)?.id===id)finishReview(m.key,m.allow);
       return;
@@ -682,8 +787,8 @@ function activate(ctx){
     }
     if(m.type==='new'||m.type==='fork')return createChat(m.type==='fork'?id:undefined).catch(e=>fail(e));
     if(m.type==='preferences'){
-      const {model,effort,reviewer,group,refresh,protect}=m.prefs;
-      return ctx.workspaceState.update('preferences',{model,effort,reviewer,group,refresh,protect});
+      const {model,effort,reviewer,group,refresh,protect,notify}=m.prefs;
+      return ctx.workspaceState.update('preferences',{model,effort,reviewer,group,refresh,protect,notify});
     }
     if(m.type==='archives')return loadArchive();
     if(m.type==='archive'||m.type==='restore')return moveChat(id,m.type==='restore');
@@ -697,6 +802,11 @@ function activate(ctx){
     if(!threads.has(id))return;
     switch(m.type){
       case 'diff':return showDiff(m.file);
+      case 'branch':return createChat(id,m.before,m.text);
+      case 'export':return exportChat(id);
+      case 'drop':return dropFiles(id,m.uris);
+      case 'switch':if(peers.has(id))return vscode.commands.executeCommand('workbench.action.switchWindow');return;
+      case 'marks':if(Array.isArray(m.keys))return ctx.workspaceState.update('marks.'+id,m.keys.filter(k=>typeof k==='string'));return;
       case 'answer':if(questions.get(m.key)?.id===id)answer(m.key,m.values);return;
       case 'draft':
         if(typeof m.text==='string')return ctx.workspaceState.update('draft.'+id,m.text||undefined);
@@ -753,7 +863,11 @@ function activate(ctx){
       }
     }
   }
-  function dispose(){clearTimeout(releaseTimer);cancelReviews();stopVoice();const s=connection;connection=undefined;s?.dispose();loaded.clear();running.clear()}
+  function dispose(){
+    disposed=true;clearInterval(heartbeat);
+    if(published)void fs.promises.unlink(presence).catch(()=>{});
+    clearTimeout(releaseTimer);cancelReviews();stopVoice();const s=connection;connection=undefined;s?.dispose();loaded.clear();running.clear()
+  }
   ctx.subscriptions.push(
     {dispose},
     vscode.workspace.registerTextDocumentContentProvider('saved-chat-diff',{provideTextDocumentContent:uri=>diffs.get(uri.toString())||''}),

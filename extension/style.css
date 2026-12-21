@@ -88,6 +88,19 @@ input{flex:1}
 ::highlight(currentMatch){background:var(--vscode-editor-findMatchBackground,#cc7700);color:var(--text)}
 .copyReply{display:block;color:var(--dim);font-size:15px;margin-top:5px;padding:2px 5px}
 .copyReply::before{content:'⧉'}
+.language,#owner{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#owner{padding:5px 12px;background:var(--box);font-size:.93em}
+#ownerName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#meta{flex-wrap:wrap}
+#folder{min-width:65px}
+.elapsed{color:var(--dim);font-variant-numeric:tabular-nums}
+.messageTools,.copyReply{display:inline-flex;align-items:center;vertical-align:middle;gap:4px;color:var(--dim);margin:0}
+.messageTools button{padding:2px 5px;font-size:12px}
+.you .messageTools{display:flex;justify-content:flex-end;position:absolute;right:6px;top:100%;white-space:nowrap}
+article.you{position:relative}
+.flag::before{content:'⚐';font-size:15px}
+.flag.marked::before{content:'⚑';color:var(--vscode-focusBorder)}
+@media(hover:hover){article:not(:hover,:focus-within) .messageTools button:not(.marked){opacity:.45}}
 #log{overflow:auto;flex:1;padding:6px 15px 12px;overflow-wrap:anywhere;scrollbar-gutter:stable}
 article{margin:20px auto;line-height:1.58}
 .you,.changes{white-space:pre-wrap}

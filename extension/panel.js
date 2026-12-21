@@ -21,6 +21,95 @@ for(const [trigger,popup] of menus)el(trigger).onclick=()=>menu(el(popup).hidden
 const autoReview=new Set();
 const manualReview=new Set(),closed=[],collapsed=new Set();
 let prefs={};
+let owners=new Map(),lastClick;
+const marksButton=button('⚐','Show bookmarked messages in this chat',()=>{
+  const st=item(active);
+  storeScroll();
+  if(!st.markedOnly)st.beforeMarks=st.scroll;
+  st.markedOnly=!st.markedOnly;
+  st.scroll=st.markedOnly?0:st.beforeMarks;
+  controls();transcript();
+});
+el('meta').append(marksButton,button('⇩','Export conversation as Markdown',()=>tell('export',{id:active})));
+el('switchOwner').onclick=()=>tell('switch',{id:active});
+function owner(){
+  const name=owners.get(active);
+  el('owner').hidden=!name;
+  el('ownerName').textContent=name?'Open in '+name:'';
+}
+function messageTools(box,m,st){
+  if(!m.key)return;
+  const id=active;
+  const marked=st.marks.has(m.key);
+  const tools=node('div','messageTools');
+  const toggle=button('',marked?'Remove bookmark':'Bookmark message',()=>{
+    if(marked)st.marks.delete(m.key);else st.marks.add(m.key);
+    tell('marks',{id,keys:[...st.marks]});
+    storeScroll();controls();transcript();
+  },marked?'flag marked':'flag');
+  tools.append(toggle);
+  if(m.before&&m.text&&chats.get(id)?.local&&!st.busy&&!st.external){
+    tools.append(button('Edit & branch','Create a new chat before this turn and edit its text. Reattach images separately.',()=>{
+      tell('branch',{id,before:m.before,text:m.text});
+    }));
+  }
+  box.append(tools);
+}
+const composer=el('composer');
+composer.ondragover=e=>{
+  if(!draft.disabled){e.preventDefault();e.dataTransfer.dropEffect='copy'}
+};
+composer.ondrop=async e=>{
+  e.preventDefault();
+  const id=active,st=item(id),dt=e.dataTransfer;
+  if(draft.disabled||st.waiting||st.pasting||st.steering)return;
+  const uris=dt.getData('text/uri-list').split(/\r?\n/).filter(x=>/^file:/i.test(x));
+  if(!uris.length){
+    for(const type of ['resourceurls','codefiles']){
+      try{
+        const values=JSON.parse(dt.getData(type));
+        for(const value of values){
+          if(typeof value!=='string')continue;
+          if(/^file:/i.test(value))uris.push(value);
+          else if(/^[a-z]:[\\/]/i.test(value))uris.push('file:///'+value.replaceAll('\\','/').split('/').map(encodeURIComponent).join('/'));
+        }
+      }catch{}
+      if(uris.length)break;
+    }
+  }
+  if(uris.length){tell('drop',{id,uris});return}
+  const files=Array.from(dt.files||[]);
+  if(files.length&&files.every(f=>/^image\/(png|jpeg|webp)$/i.test(f.type)))
+    return draft.onpaste({clipboardData:{files},preventDefault(){}});
+  // Chromium strips native paths from some Explorer drops.
+  if(files.length&&files.every(f=>f.size>0)&&files.reduce((n,f)=>n+f.size,0)<=128*1024){
+    st.pasting=true;controls();
+    try{
+      const parts=await Promise.all(files.map(async f=>{
+        const text=await f.text();
+        if(/[\0\uFFFD]/.test(text))throw Error();
+        return f.name+'\n~~~\n'+text+'\n~~~';
+      }));
+      setDraft(id,[st.draft,...parts].filter(Boolean).join('\n\n'));
+      if(active===id)draft.value=st.draft;
+      st.note='File contents inserted into the draft. Review before sending.';
+      return;
+    }catch{}finally{st.pasting=false;if(active===id)controls()}
+  }
+  st.note='No usable file path. Use + to select files or folders.';
+  if(active===id)controls();
+};
+const elapsed=node('span','elapsed');
+el('meta').append(elapsed);
+function updateTime(){
+  const st=state.get(active);
+  elapsed.hidden=picker||!st?.busy;
+  if(elapsed.hidden)return;
+  st.started??=Date.now();
+  const seconds=Math.floor((Date.now()-st.started)/1000);
+  elapsed.textContent=(seconds>=60?Math.floor(seconds/60)+'m ':'')+seconds%60+'s';
+}
+if(typeof setInterval==='function')setInterval(updateTime,1000);
 const contextLabel=node('span','');contextLabel.id='context';el('weekly').append(contextLabel);
 el('newChat').onclick=()=>tell('new');
 el('forkChat').onclick=()=>{menu();tell('fork',{id:active})};
@@ -40,13 +129,14 @@ el('preferences').onclick=()=>{
   fill(el('defaultModel'),[['','Use chat setting'],...models.map(m=>[m.id,m.name])],prefs.model||'');
   defaultLevels();el('groupBy').value=prefs.group||'';
   el('defaultReview').value=prefs.reviewer||'user';
+  el('notify').checked=prefs.notify!==false;
   el('autoRefresh').checked=prefs.refresh!==false;el('protectPins').checked=prefs.protect!==false;
   el('prefs').showModal();
 };
 el('cancelPrefs').onclick=()=>el('prefs').close();
 el('savePrefs').onclick=()=>{
   prefs={group:el('groupBy').value,model:el('defaultModel').value,effort:el('defaultEffort').value,
-    reviewer:el('defaultReview').value,refresh:el('autoRefresh').checked,protect:el('protectPins').checked};
+    reviewer:el('defaultReview').value,refresh:el('autoRefresh').checked,protect:el('protectPins').checked,notify:el('notify').checked};
   tell('preferences',{prefs});el('prefs').close();
   for(const [id,st] of state)if(!st.busy)defaults(id,st);
   paint();
@@ -172,6 +262,7 @@ function item(id){
   if(!state.has(id)){
     const st={queue:[],draft:'',files:[],images:[],reviews:[],questions:[],messages:null,live:new Map(),note:'',activity:'',busy:false,scroll:null};
     defaults(id,st);state.set(id,st);
+    st.marks=new Set();
   }
   return state.get(id);
 }
@@ -202,7 +293,7 @@ function openTab(id){
   storeScroll();if(!chats.has(id))return;
   if(!tabs.includes(id))tabs.push(id);
   active=id;picker=false;item(id).unread=false;item(id).outcome='';
-  save();request(id);paint();if(!draft.disabled)draft.focus();
+  save();request(id);tell('windows');paint();if(!draft.disabled)draft.focus();
 }
 function reopen(){
   while(closed.length){
@@ -283,6 +374,17 @@ function strip(){
     const hint={'⚠':'Awaiting approval','?':'Awaiting answer','◌':'Working','✓':'Completed','✕':'Failed','■':'Stopped'}[status];
     const b=button([status,st.draft?'✎':'',t.title].filter(Boolean).join(' '),[t.title,hint,st.draft?'Unsent draft':''].filter(Boolean).join(' · '),()=>openTab(id));
     const close=button('×','Close '+t.title,()=>closeTab(id),'close');close.disabled=st.busy;
+    const preview=[...(st.messages||[])].reverse().find(x=>x.who==='Codex'&&x.text)?.text;
+    if(preview)b.title+='\n'+preview.replace(/\s+/g,' ').slice(0,240);
+    if(owners.has(id))b.title+='\nOpen in '+owners.get(id);
+    b.onmouseenter=()=>{if(!st.messages&&!st.busy)request(id)};
+    // The first click rebuilds the strip, replacing the target of the second click.
+    b.onclick=e=>{
+      if(e?.detail&&lastClick?.id===id&&Date.now()-lastClick.time<420){
+        lastClick=null;tell('rename',{id});return;
+      }
+      lastClick=e?.detail?{id,time:Date.now()}:null;openTab(id);
+    };
     tabActions(box,id,st);box.append(b,close);bar.append(box);
     if(id===active&&!picker)box.scrollIntoView({block:'nearest',inline:'nearest'});
   }
@@ -416,6 +518,9 @@ function showQuestions(st){
 function controls(){
   if(!active||picker)return;
   const t=chats.get(active),st=item(active);
+  owner();updateTime();
+  marksButton.textContent=st.markedOnly?'⚑ All':'⚐'+(st.marks.size?' '+st.marks.size:'');
+  marksButton.setAttribute('aria-pressed',String(!!st.markedOnly));
   const folder=displayFolder(t.cwd);
   const extra=(t.roots||[]).filter(root=>root!==t.cwd);
   el('folder').textContent=folder+(extra.length?' +'+extra.length:'');
@@ -488,7 +593,9 @@ function format(box,text){
         case 'strong':case 'em':case 'del':case 'blockquote':render(add(t.type),t.tokens);break;
         case 'code':{
           const block=add('div','codeblock');
-          if(t.lang)block.append(node('div','language',t.lang.split(/\s/)[0]));
+          const head=node('div','language',t.lang?.split(/\s/)[0]||'Code');
+          head.append(button('Copy','Copy code',()=>tell('copy',{id:active,text:t.text})));
+          block.append(head);
           block.append(node('pre','',t.text));break;
         }
         case 'codespan':add('code','',t.raw.replace(/^`+|`+$/g,'').replace(/\n/g,' '));break;
@@ -717,10 +824,12 @@ function transcript(){
   }));
   if(st.messages===null)log.append(node('p','sub',st.note?'Unable to load messages.':'Loading conversation…'));
   for(const m of st.messages||[]){
+    if(st.markedOnly&&!st.marks.has(m.key))continue;
     if(m.who==='Work')workRow(m);
     else if(m.who==='Changes'&&m.files?.length)editCard(m.files);
-    else article(m.who,m.text,m.images,m.time,m.questions);
+    else messageTools(article(m.who,m.text,m.images,m.time,m.questions),m,st);
   }
+  if(st.markedOnly&&!st.messages?.some(m=>st.marks.has(m.key)))log.append(node('p','sub',st.more?'No bookmarks here. Load earlier messages.':'No bookmarked messages here.'));
   for(const live of st.live.values()){
     if(live.command){live.box=runDetails(live);log.append(live.box)}
     else live.box=article(live.who||'Codex',live.text,live.images,live.time,live.questions);
@@ -731,12 +840,13 @@ function transcript(){
   updateJump();findMatches(false);
 }
 function paint(){
+  tell('visible',{id:picker?null:active});
   el('quote').hidden=true;
   if(picker&&!findBar.hidden)closeFind();
   for(const [id,st] of state)if(st.listening&&(picker||active!==id))tell('cancelVoice',{id});
   toggleSettings(false);
   strip();el('library').hidden=!picker;el('conversation').hidden=el('composer').hidden=picker;
-  if(picker){el('queue').hidden=true;el('weekly').hidden=false;el('locked').hidden=true;results();return}
+  if(picker){el('queue').hidden=true;el('weekly').hidden=false;el('locked').hidden=true;contextLabel.textContent='';results();return}
   draft.value=item(active).draft;previews(item(active));choices();controls();transcript();
 }
 el('picker').onclick=()=>{storeScroll();picker=!picker||!active;paint();if(picker)el('search').focus()};
@@ -804,6 +914,7 @@ function start(id,st,entry){
   st.outcome='';
   st.sending=entry;st.advance=false;
   st.busy=true;st.turnId=null;st.waiting=true;st.activity='Connecting…';st.note='';st.scroll=null;
+  st.started=Date.now();st.markedOnly=false;
   tell('send',{id,mode:st.mode,model:st.model,effort:st.effort,reviewer:st.reviewer,...payload(entry)});
 }
 function pause(st){
@@ -894,8 +1005,11 @@ el('send').onclick=()=>{
 };
 window.addEventListener('message',e=>{
   const m=e.data,id=m.id;
+  if(m.type==='selectChat'){openTab(id);return}
+  if(m.type==='owners'){owners=new Map(m.entries);owner();strip();return}
   if(m.type==='created'){
     chats.set(m.chat.id,m.chat);
+    if(m.draft)setDraft(m.chat.id,m.draft);
     openTab(m.chat.id);return;
   }
   if(m.type==='archiveList'){
@@ -934,6 +1048,7 @@ window.addEventListener('message',e=>{
     el('refresh').title='Refresh saved chats · v'+m.version;
     storeScroll();banner('');
     chats=new Map(m.items.map(t=>[t.id,t]));
+    owners=new Map(m.owners||[]);
     if(!ready){
       const layout=m.restore||{};
       prefs=m.prefs||{};
@@ -1057,6 +1172,7 @@ window.addEventListener('message',e=>{
   }
   if(m.type==='problem'){if(st.advance)pause(st);st.readFailed=st.loading;st.loading=false;st.note=m.message}
   if(m.type==='history'){
+    if(m.marks)st.marks=new Set(m.marks);
     if(st.busy){st.loading=false;return}
     if(m.folder&&chats.has(id))Object.assign(chats.get(id),m.folder);
     if(shown&&st.messages)storeScroll();
@@ -1102,6 +1218,7 @@ window.addEventListener('message',e=>{
   }
   if(m.type==='notice')st.note=m.text;
   if(m.type==='done'){
+    st.started=null;
     st.outputs?.clear();
     st.outcome=shown?'':m.error||m.status==='failed'?'✕':m.status==='interrupted'?'■':'✓';
     if(m.status==='completed'&&!m.error&&!st.steering&&st.queue.length&&!st.queue[0].paused&&st.queue[0].editing===undefined)st.advance=true;
