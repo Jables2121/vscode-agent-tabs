@@ -63,7 +63,7 @@ input{flex:1}
 #meta,footer{gap:4px;justify-content:space-between}
 #meta{padding:5px 8px 5px 14px;border-bottom:1px solid var(--border)}
 #log{overflow:auto;flex:1;padding:6px 15px 12px;overflow-wrap:anywhere;scrollbar-gutter:stable}
-article{margin:20px auto;max-width:780px;line-height:1.58}
+article{margin:20px auto;line-height:1.58}
 .you,.changes{white-space:pre-wrap}
 article p{margin:.75em 0}
 article :is(h1,h2,h3,h4,h5,h6){margin:1.3em 0 .5em;line-height:1.35;font-size:1.05em;font-weight:600}
@@ -81,7 +81,7 @@ a,.file{display:inline;white-space:normal;overflow-wrap:anywhere;padding:0;text-
 a:hover,.file:hover{text-decoration:underline;background:none}
 .codeblock{background:var(--vscode-textCodeBlock-background,var(--box));border:1px solid var(--border);border-radius:10px;overflow:hidden;margin:10px 0}
 .language{color:var(--dim);padding:6px 12px;font-size:.9em;border-bottom:1px solid var(--border)}
-article.you{background:var(--box);border-radius:20px;padding:10px 16px;width:fit-content;max-width:min(88%,686px);margin:40px max(0px,calc(50% - 390px)) 40px auto;text-align:left}
+article.you{background:var(--box);border-radius:20px;padding:10px 16px;width:fit-content;max-width:88%;margin:40px 0 40px auto;text-align:left}
 article.you:first-child{margin-top:14px}
 article.you.illustrated{padding:0;background:transparent}
 .gallery{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:7px}
@@ -105,12 +105,12 @@ article.error,#error{color:var(--vscode-errorForeground,#ff8f99)}
 pre,code{font-family:var(--vscode-editor-font-family,monospace);font-size:.97em;background:var(--vscode-textCodeBlock-background,var(--box));border-radius:4px}
 pre{overflow-x:auto;padding:10px 12px;line-height:1.5;white-space:pre;margin:7px 0}
 code{padding:1px 5px;background:color-mix(in srgb,var(--text) 10%,transparent);color:inherit;font-size:.91em;border-radius:5px}
-.activity,.commands{color:var(--dim);max-width:780px;margin:16px auto;line-height:1.55}
+.activity,.commands{color:var(--dim);margin:16px auto;line-height:1.55}
 .activity{margin-bottom:26px}
 .activity:empty{display:none}
 .commands::before{content:'>_';display:inline-block;font:9px/11px var(--vscode-editor-font-family,monospace);text-align:center;width:13px;border:1px solid currentColor;border-radius:3px;margin-right:9px;vertical-align:1px}
 .steps .commands{margin:0}
-.work,.edits{max-width:780px;margin:16px auto}
+.work,.edits{margin:16px auto}
 .work{color:var(--dim)}
 .work summary{cursor:pointer;list-style:none;width:fit-content;padding:4px 0}
 .work summary:hover{color:var(--text)}
