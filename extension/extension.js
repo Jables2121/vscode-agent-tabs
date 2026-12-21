@@ -190,7 +190,46 @@ function activate(ctx){
       return !path.isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+path.sep);
     });
   }
+  // Unsubscribing alone can leave the writer lock alive in the app server.
+  const writers=new WeakSet();
+  let focused=vscode.window.state?.focused??true,releaseTimer,closing;
+  async function closeIdle(s){
+    connection=undefined;loaded.clear();
+    closing=s.close();
+    try{await closing}finally{closing=undefined}
+  }
+  function scheduleRelease(){
+    clearTimeout(releaseTimer);
+    if((focused&&view&&view.visible!==false)||!writers.has(connection))return;
+    releaseTimer=setTimeout(()=>{
+      const s=connection;
+      if(!writers.has(s)||s.dead||(focused&&view&&view.visible!==false))return;
+      if([...freshChats.values()].some(t=>t.empty))return;
+      if(running.size||moving.size||creating||reviews.size||questions.size||connecting||s.pending?.size){
+        scheduleRelease();
+        return;
+      }
+      closeIdle(s).catch(e=>fail(e));
+    },400);
+  }
+  async function resume(s,params){
+    for(let attempt=0;;attempt++){
+      checkLocal();
+      if(s!==connection||s.dead)throw Error('Connection changed. Try again.');
+      try{
+        const result=await s.call('thread/resume',params);
+        writers.add(s);
+        scheduleRelease();
+        return result;
+      }catch(e){
+        if(!/already has an active writer/i.test(e.message))throw e;
+        if(attempt===3)throw Error('Another window or Codex session has this chat open. Finish any active work, switch away from Saved Chats there or close that session, then try again.');
+        await new Promise(resolve=>setTimeout(resolve,300*(attempt+1)));
+      }
+    }
+  }
   async function ensure(){
+    if(closing)await closing;
     checkLocal();
     if(connecting)return connecting;
     if(connection&&!connection.dead)return connection;
@@ -303,8 +342,7 @@ function activate(ctx){
     if(!loaded.has(id)&&status!=='idle')return false;
     // A loaded thread can keep the old cwd even after unsubscribe acknowledges.
     if(running.size||moving.size>1)throw Error('Wait for other Saved Chats tasks to finish before switching folders.');
-    connection=undefined;loaded.clear();
-    await s.close();
+    await closeIdle(s);
     return true;
   }
   async function changeWorkspace(id){
@@ -344,7 +382,7 @@ function activate(ctx){
           throw Error('Chat changed while reconnecting. Refresh and try again.');
       }
       await checkRoots(roots,external);
-      const res=await s.call('thread/resume',{threadId:id,cwd,runtimeWorkspaceRoots:roots,excludeTurns:true});
+      const res=await resume(s,{threadId:id,cwd,runtimeWorkspaceRoots:roots,excludeTurns:true});
       validateResume(res,id,cwd,roots);
       await checkRoots(roots,external);
       await ctx.globalState.update(folderKey(id),{original,cwd,roots});
@@ -565,7 +603,7 @@ function activate(ctx){
       if(state.thread.modelProvider!=='openai')throw Error('Codex did not confirm the OpenAI provider. Refresh Saved Chats first.');
       if(!sameFolder(loaded.get(id)?.cwd,cwd)){
         stage='Resuming chat';
-        const res=await s.call('thread/resume',{threadId:id,cwd,excludeTurns:true});
+        const res=await resume(s,{threadId:id,cwd,excludeTurns:true});
         validateResume(res,id,cwd,savedFolder(id)&&t.roots);
         const roots=res.runtimeWorkspaceRoots?.length?res.runtimeWorkspaceRoots:[cwd];
         await checkRoots(roots,confirmed.get(id));
@@ -585,6 +623,7 @@ function activate(ctx){
         task.accept=null;
         task.accepted=true;
         freshChats.delete(id);
+        scheduleRelease();
         post('sent',{id,text,files,turnId:task.turnId});
         consumeFiles(id,files);
       };
@@ -625,6 +664,8 @@ function activate(ctx){
       const t={id,title:source?'Fork · '+origin.title:'New chat',provider:'openai',model:res.model,
         cwd,listed:cwd,roots,inWorkspace:true,local:true,empty:!source,updated:Date.now()/1000};
       loaded.set(id,{cwd,roots,model:res.model});freshChats.set(id,t);threads.set(id,t);
+      writers.add(s);
+      scheduleRelease();
       post('created',{chat:t});
     }finally{creating=false}
   }
@@ -712,22 +753,27 @@ function activate(ctx){
       }
     }
   }
-  function dispose(){cancelReviews();stopVoice();const s=connection;connection=undefined;s?.dispose();loaded.clear();running.clear()}
+  function dispose(){clearTimeout(releaseTimer);cancelReviews();stopVoice();const s=connection;connection=undefined;s?.dispose();loaded.clear();running.clear()}
   ctx.subscriptions.push(
     {dispose},
     vscode.workspace.registerTextDocumentContentProvider('saved-chat-diff',{provideTextDocumentContent:uri=>diffs.get(uri.toString())||''}),
-    vscode.window.onDidChangeWindowState(state=>{if(state.focused)checkDestination()}),
+    vscode.window.onDidChangeWindowState(state=>{
+      focused=state.focused;
+      scheduleRelease();
+      if(focused)checkDestination();
+    }),
     vscode.commands.registerCommand('savedChatTabs.show',()=>vscode.commands.executeCommand('savedChatTabs.panel.focus')),
     vscode.window.registerWebviewViewProvider('savedChatTabs.panel',{
       resolveWebviewView(v){
         view=v;
+        scheduleRelease();
         const w=v.webview;
         w.options={enableScripts:true,localResourceRoots:[]};
         const resource=name=>fs.readFileSync(path.join(ctx.extensionPath,name),'utf8');
         const nonce=randomBytes(18).toString('hex');
         const listener=w.onDidReceiveMessage(m=>handle(m).catch(e=>fail(e,m.id)));
-        v.onDidChangeVisibility?.(()=>{if(!v.visible&&view===v)stopVoice()});
-        v.onDidDispose(()=>{listener.dispose();if(view===v){cancelReviews();stopVoice();attachments.clear();view=undefined}});
+        v.onDidChangeVisibility?.(()=>{if(view===v){if(!v.visible)stopVoice();scheduleRelease()}});
+        v.onDidDispose(()=>{listener.dispose();if(view===v){cancelReviews();stopVoice();attachments.clear();view=undefined;scheduleRelease()}});
         w.html=resource('panel.html').replaceAll('NONCE',nonce).replace('/*CSS*/',()=>resource('style.css')).replace('/*JS*/',()=>resource('marked.min.js')+'\n;'+resource('panel.js'));
       }
     },{webviewOptions:{retainContextWhenHidden:true}})

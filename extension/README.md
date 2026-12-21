@@ -2,6 +2,10 @@
 
 Free, independent preview for desktop VS Code 1.106+ and the official OpenAI Codex extension. No paid tiers, npm install, path setting, account migration or separate API key. ChatGPT plan limits still apply when you send a message.
 
+## Switching windows
+
+When you leave a VS Code window or hide Saved Chats, the extension releases its idle Codex connection so another window can continue the conversation. All tabs share that connection. Active turns, pending approvals and new chats awaiting their first message can delay release. Saved Chats briefly retries a busy writer when resuming and keeps your draft if the chat stays locked. It never automatically resends a message.
+
 ## Open two saved chats
 
 1. In a trusted local folder, run **Saved Chats: Open Sidebar** from the Command Palette.
