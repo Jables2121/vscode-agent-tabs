@@ -189,7 +189,7 @@ function controls(){
   el('notice').hidden=!note;el('notice').textContent=note;
   draft.disabled=!!locked||st.messages===null||st.readFailed;
   el('send').textContent=st.busy?'■':'↑';
-  el('send').title=st.busy?'Stop':'Send (Ctrl+Enter)';
+  el('send').title=st.busy?'Stop':'Send (Enter) · Shift+Enter for a new line';
   el('send').setAttribute('aria-label',el('send').title);
   choice.disabled=st.busy||!models.length;
   el('send').disabled=st.busy?st.waiting:st.listening||draft.disabled||!draft.value.trim();
@@ -367,7 +367,11 @@ sort.onchange=()=>{results();el('results').scrollTop=0;save()};
 el('pin').onclick=()=>pin(active);
 el('official').onclick=()=>tell('official',{id:active});
 draft.oninput=()=>{item(active).draft=draft.value;controls()};
-draft.onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();if(!item(active).busy)el('send').click()}};
+draft.onkeydown=e=>{
+  if(e.key!=='Enter'||e.shiftKey||e.altKey||e.isComposing||e.keyCode===229)return;
+  e.preventDefault();
+  if(!e.repeat&&!item(active).busy&&!el('send').disabled)el('send').click();
+};
 el('send').onclick=()=>{
   const st=item(active);
   if(st.busy){tell('stop',{id:active});return}

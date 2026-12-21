@@ -132,7 +132,7 @@ function activate(ctx){
   }
   let archived=new Map(),archiveEpoch=0;
   const moving=new Set();
-  const running=new Map(), loaded=new Set(),limits=new Map();
+  const running=new Map(), loaded=new Map(),limits=new Map();
   const folders=()=> (vscode.workspace.workspaceFolders||[]).filter(x=>x.uri.scheme==='file').map(x=>x.uri.fsPath);
   const post=(type,data={})=>view?.webview.postMessage({type,...data});
   const fail=(e,id)=>post('problem',{id,message:String(e.message||e).slice(0,500)});
@@ -158,6 +158,14 @@ function activate(ctx){
     connection=s;
     connecting=s.init();
     try{return await connecting}catch(e){s.dispose();throw e}finally{connecting=null}
+  }
+  async function verifiedFolder(listed,reported){
+    if(!inProject(listed)||!inProject(reported))return false;
+    if(sameFolder(listed,reported))return true;
+    // A Windows junction or short path may name the same project directory.
+    const resolve=dir=>fs.promises.realpath(localPath(dir)).catch(()=>null);
+    const [a,b]=await Promise.all([resolve(listed),resolve(reported)]);
+    return inProject(a)&&sameFolder(a,b);
   }
   async function refresh(restore){
     const count=++loading, s=await ensure();
@@ -240,7 +248,7 @@ function activate(ctx){
         {modal:true,detail:[p.cwd||t.cwd,p.reason,p.networkApprovalContext?.host,action].filter(Boolean).join('\n\n')},'Allow once')
         .then(answer=>answer==='Allow once'&&running.get(id)===task&&vscode.workspace.isTrusted&&inProject(t.cwd));
     }
-    if(method==='turn/started'){task.turnId=p.turn.id;post('activity',{id,text:'Working…'})}
+    if(method==='turn/started'){task.turnId=p.turn.id;task.accept?.();post('activity',{id,text:'Working…'})}
     if(method==='item/agentMessage/delta')post('delta',{id,item:p.itemId,text:p.delta});
     if(method==='item/started'){
       if(p.item?.type==='fileChange'){
@@ -258,12 +266,14 @@ function activate(ctx){
     }
   }
   async function send(id,text,model,effort,reviewer,paths=[]){
-    checkLocal();
     if(moving.has(id))return post('rejected',{id,text,message:'Wait for the archive action to finish.'});
     const t=threads.get(id);
-    if(!t||running.has(id)||!text?.trim())return;
+    if(running.has(id))return post('activity',{id,text:'Already working…'});
+    if(!t||!text?.trim())return post('rejected',{id,text,message:'Refresh Saved Chats and check the message before sending.'});
     const task={};running.set(id,task);
+    let stage='Checking chat';
     try{
+      checkLocal();
       if(!inProject(t.cwd))throw Error('Open the original folder to reply. This tab is available for reading.');
       const s=await ensure();
       const overrides={};
@@ -292,21 +302,34 @@ function activate(ctx){
       const state=await s.call('thread/read',{threadId:id,includeTurns:false});
       if(state.thread?.status?.type==='active'||(await history(s,id,1)).active)throw Error('This chat appears busy. Finish the current turn in Codex first.');
       if(state.thread?.id!==id)throw Error('Codex returned a different chat. Refresh Saved Chats first.');
-      if(!inProject(state.thread.cwd)||!sameFolder(state.thread.cwd,t.cwd))throw Error('The chat folder changed. Refresh Saved Chats first.');
+      const cwd=localPath(state.thread.cwd);
+      if(!await verifiedFolder(t.cwd,cwd))throw Error('The chat folder changed. Refresh Saved Chats first.\nListed folder: '+t.cwd+'\nCodex folder: '+(cwd||'Unavailable'));
       if(state.thread.modelProvider!=='openai')throw Error('Codex did not confirm the OpenAI provider. Refresh Saved Chats first.');
-      if(!loaded.has(id)){
-        const res=await s.call('thread/resume',{threadId:id,excludeTurns:true});
-        if(res.thread?.id!==id||!inProject(res.cwd)||!sameFolder(res.cwd,t.cwd)||res.modelProvider!=='openai'||!['readOnly','workspaceWrite'].includes(res.sandbox?.type))
-          throw Error('The session did not resume with the expected folder, OpenAI provider and sandbox. Continue in the official Codex view.');
-        loaded.add(id);
+      if(!sameFolder(loaded.get(id),cwd)){
+        stage='Resuming chat';
+        const res=await s.call('thread/resume',{threadId:id,cwd,excludeTurns:true});
+        if(res.thread?.id!==id||res.modelProvider!=='openai')throw Error('Codex returned a different thread or provider.');
+        if(!await verifiedFolder(cwd,res.cwd))throw Error('Codex resumed in a different folder.\nExpected: '+cwd+'\nReceived: '+(res.cwd||'Unavailable'));
+        if(!['readOnly','workspaceWrite'].includes(res.sandbox?.type))throw Error('Unsupported sandbox ('+(res.sandbox?.type||'unknown')+'). Continue in the official Codex view.');
+        loaded.set(id,cwd);
       }
-      post('sent',{id,text,files});
-      const reply=await s.call('turn/start',{threadId:id,...overrides,input});
-      for(const file of files)attachments.get(id)?.delete(file.path);
-      post('attachments',{id,files:[...(attachments.get(id)?.values()||[])]});
+      checkLocal();
+      if(!inProject(cwd))throw Error('The workspace changed. Refresh Saved Chats.');
+      stage='Starting reply';
+      task.accept=()=>{
+        task.accept=null;
+        task.accepted=true;
+        post('sent',{id,text,files});
+        for(const file of files)attachments.get(id)?.delete(file.path);
+        post('attachments',{id,files:[...(attachments.get(id)?.values()||[])]});
+      };
+      const reply=await s.call('turn/start',{threadId:id,cwd,...overrides,input});
       task.turnId=reply.turn.id;
+      if(running.get(id)===task)task.accept?.();
     }catch(e){
-      running.delete(id);post('rejected',{id,text,message:e.message});loaded.delete(id);
+      if(task.accepted)return;
+      if(running.get(id)===task)running.delete(id);
+      post('rejected',{id,text,message:stage+' failed · '+e.message});loaded.delete(id);
     }
   }
   async function handle(m){
@@ -319,6 +342,7 @@ function activate(ctx){
       return ctx.workspaceState.update('layout',{tabs:valid(m.tabs),pins:valid(m.pins),active:threads.has(m.active)?m.active:null,
         sort:m.sort==='recent'?'recent':'title'});
     }
+    if(m.type==='send'&&typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths);
     if(!threads.has(id))return;
     switch(m.type){
       case 'read':return read(id,m.more);
@@ -330,7 +354,6 @@ function activate(ctx){
           throw Error('The original folder is unavailable. Check its location and refresh Saved Chats.');
         return openWorkspace(cwd,id);
       }
-      case 'send':if(typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths);break;
       case 'attach':return attach(id,m.folder===true);
       case 'remove':attachments.get(id)?.delete(m.path);break;
       case 'voice':return dictate(id);

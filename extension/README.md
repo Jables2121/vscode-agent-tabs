@@ -17,6 +17,8 @@ Saved Chat Tabs lets you read chats across workspaces. To keep commands and edit
 
 ## Scope
 
+- Press **Enter** to send or **Shift+Enter** for a new line. Ctrl+Enter also sends. Saved Chats keeps the draft until Codex acknowledges the turn. If a request times out, check the conversation before retrying to avoid a duplicate.
+
 - On startup Saved Chats checks for an **Open folder** request before startup finishes. Only a matching request asks for sidebar focus. VS Code may briefly display its previous view while restoring the window. The official Codex extension can stay hidden in the sidebar, but keep it installed and enabled for its bundled executable.
 
 - Completed turns group progress under **Worked for** when timing is available, or **Work details** otherwise. Expand the row to see progress and tool activity. The edited-files card lists recorded patches after the answer. Select a file or **View changes** for read-only previews. Counts sum recorded edits, including repeated edits to a file. They can differ from a final Git diff. Missing counts display as a dash.
