@@ -57,6 +57,32 @@ async function savedUsage(thread,home=process.env.CODEX_HOME||path.join(require(
     }
   }catch{}finally{await handle?.close().catch(()=>{})}
 }
+// Older versions didn't record an owner. Never guess whether those drops are idle.
+const dropPrefix='drop-'+createHash('sha256').update(require('node:os').hostname()).digest('hex').slice(0,12)+'-';
+async function cleanOrphanDrops(directory){
+  const cutoff=Date.now()-24*60*60*1000;
+  const io=fs.promises;
+  const entries=await io.readdir(directory,{withFileTypes:true}).catch(()=>[]);
+  for(const entry of entries){
+    if(!entry.isDirectory()||!entry.name.startsWith(dropPrefix))continue;
+    const owner=/^([1-9]\d{0,9})-[a-zA-Z0-9]{6}$/.exec(entry.name.slice(dropPrefix.length));
+    if(!owner)continue;
+    // Signal 0 only checks existence. Access errors and reused PIDs defer cleanup.
+    try{process.kill(Number(owner[1]),0);continue}catch(error){if(error.code!=='ESRCH')continue}
+    const dir=path.join(directory,entry.name);
+    try{
+      const stat=await io.lstat(dir);
+      if(!stat.isDirectory()||stat.mtimeMs>=cutoff)continue;
+      const contents=await io.readdir(dir);
+      if(contents.length===1){
+        const file=path.join(dir,contents[0]),info=await io.lstat(file);
+        if(!info.isFile()||info.mtimeMs>=cutoff)continue;
+        await io.unlink(file);
+      }else if(contents.length)continue;
+      await io.rmdir(dir);
+    }catch{} // Locked files or another window cleaning the same folder.
+  }
+}
 function activate(ctx){
   const usageKey=id=>'context.'+id;
   function reportUsage(id,value){
@@ -748,6 +774,7 @@ function activate(ctx){
   let visibleChat,disposed=false,updating=false;
   const peers=new Map(),session=randomBytes(12).toString('hex');
   const directory=ctx.globalStorageUri.fsPath;
+  if(ctx.globalStorageUri.scheme==='file'&&!vscode.env.remoteName)void cleanOrphanDrops(directory);
   const presence=path.join(directory,'window-'+session+'.json');
   let published=false;
   function syncWindows(){
@@ -849,7 +876,7 @@ function activate(ctx){
     try{
       await fs.promises.mkdir(directory,{recursive:true});
       for(const {name,data} of items){
-        const dir=await fs.promises.mkdtemp(path.join(directory,'drop-'));
+        const dir=await fs.promises.mkdtemp(path.join(directory,dropPrefix+process.pid+'-'));
         const file=path.join(dir,name);
         copies.add(file);
         added.push({name,path:file,folder:false,image:/\.(png|jpe?g|webp)$/i.test(name)});

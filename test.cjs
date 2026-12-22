@@ -142,6 +142,23 @@ const ctx={subscriptions:[],globalStorageUri:vs.Uri.file(path.join(root,'storage
 },extensionPath:base};
 const preferences=new Map();
 ctx.globalState={get:key=>preferences.get(key),update:(key,value)=>preferences.set(key,value)};
+const dropRoot=ctx.globalStorageUri.fsPath;
+fs.mkdirSync(dropRoot,{recursive:true});
+const hostKey=require('node:crypto').createHash('sha256').update(require('node:os').hostname()).digest('hex').slice(0,12);
+const old=new Date(Date.now()-25*3600000);
+const exited=require('node:child_process').spawnSync(process.execPath,['-e','process.exit(0)'],{env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});
+assert.equal(exited.status,0);
+function fixtureDrop(pid,age,extra=false){
+  const dir=fs.mkdtempSync(path.join(dropRoot,pid?'drop-'+hostKey+'-'+pid+'-':'drop-'));
+  const file=path.join(dir,'test.pdf');
+  fs.writeFileSync(file,'test');
+  if(extra)fs.writeFileSync(path.join(dir,'unexpected'),'keep');
+  if(age==='old')fs.utimesSync(file,old,old);
+  fs.utimesSync(dir,old,old);
+  return file;
+}
+const survivors=[fixtureDrop(process.pid,'old'),fixtureDrop(exited.pid,'recent'),fixtureDrop(null,'old'),fixtureDrop(exited.pid,'old',true)];
+const expiredDrop=fixtureDrop(exited.pid,'old');
 ext.activate(ctx);
 const vm=require('vm');
 class Element{
@@ -195,6 +212,14 @@ function stubTurn(){
 (async()=>{
  try{
   await launch();
+  await wait(()=>!fs.existsSync(path.dirname(expiredDrop)));
+  for(const file of survivors){
+    assert.equal(fs.readFileSync(file,'utf8'),'test');
+    const dir=path.dirname(file);
+    assert.equal(path.dirname(dir),dropRoot);
+    fs.renameSync(dir,path.join(root,path.basename(dir)));
+  }
+  console.log('Startup removed an expired orphan and preserved live, recent, legacy and unexpected drops');
   {
     const id='abcde123-4567-4000-8000-123456789abc';
     const dir=path.join(root,'sessions','2026','12','18');
@@ -511,6 +536,7 @@ function stubTurn(){
   await wait(()=>get('files').children.length===1);
   const chip=get('files').children[0],copy=chip.title.slice('Remove '.length);
   assert.equal(path.basename(copy),pdf.name);
+  assert(path.basename(path.dirname(copy)).startsWith('drop-'+hostKey+'-'+process.pid+'-'));
   assert.deepEqual(fs.readFileSync(copy),Buffer.from(bytes));
   chip.click();assert(!fs.existsSync(copy));answer=undefined;
   const csv=Buffer.from('item,count\nsample,3\n');
