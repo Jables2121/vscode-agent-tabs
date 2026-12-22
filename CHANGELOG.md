@@ -2,6 +2,8 @@
 
 Versions 0.1.0 through 0.1.27 were reconstructed from retained VSIX packages. Each snapshot preserves the shipped extension files. Commit dates record the import. The current build scripts, tests and development documentation are included at the end of the history.
 
+- **0.1.34** — Keep Add to workspace on one line and flag open custom editors before requesting a workspace restart.
+- **0.1.33** — Add a chat’s folder to Explorer from the folder menu after choosing Continue here.
 - **0.1.32** — Render Codex file citations as clickable filenames and open local PDFs in the default viewer.
 - **0.1.31** — Clean up temporary document copies older than 24 hours on startup when the owning extension host has exited.
 - **0.1.30** — Handle document drags before the editor overlay and offer temporary attachments when the original path is hidden.

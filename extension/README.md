@@ -15,7 +15,7 @@ When you leave a VS Code window or hide the Agents sidebar, the extension releas
 The workspace notice shows the chat’s folder and three actions.
 
 - **Continue here** enables replies in that single folder for this chat until reload. Explorer, the saved chat folder and the **This workspace** filter stay unchanged.
-- **Add to workspace** adds the folder to Explorer in this window. VS Code may restart extensions when switching to a multi-root workspace. Finish active work first. In-memory attachments and queued follow-ups may be lost during a restart.
+- **Add to workspace** adds the folder to Explorer in this window. After **Continue here**, click the folder path above the idle chat and choose **Add to workspace** at any time. The chat keeps its working folder. VS Code may restart extensions when switching to a multi-root workspace. If custom editors are open, Agent Tabs lists them before the switch. Save and close them and retry, or select **Continue to VS Code** for the native restart flow. Finish active work first. In-memory attachments and queued follow-ups may be lost during a restart.
 - **Open folder** opens the chat in a separate window.
 
 ## Open two saved chats

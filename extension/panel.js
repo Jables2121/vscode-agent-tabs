@@ -591,6 +591,13 @@ function controls(){
   }
   const note=st.note;
   el('notice').hidden=!note;el('notice').textContent=note;
+  const warning=st.restartWarning;
+  if(warning&&note===warning.message&&warning.cwd===t.cwd&&!st.busy&&!st.changing){
+    el('notice').append(document.createTextNode(' '),button('Continue to VS Code','Add the folder and let VS Code confirm the restart',()=>{
+      st.changing=true;st.note='';st.restartWarning=null;controls();
+      tell('addWorkspace',{id:t.id,cwd:warning.cwd,proceed:true});
+    },'file'));
+  }
   draft.disabled=!!locked||st.messages===null||st.readFailed||!!st.changing;
   const content=hasDraft(st),stop=st.busy&&!content;
   const send=el('send');
@@ -1208,6 +1215,7 @@ window.addEventListener('message',e=>{
     return;
   }
   if(m.type==='workspaceEnd'){
+    st.restartWarning=m.restartFolder?{cwd:m.restartFolder,message:m.message}:null;
     st.changing=false;st.note=m.message||'';
     if(m.folder&&chats.has(id))Object.assign(chats.get(id),m.folder);
     if(shown){controls();if(m.folder&&!draft.disabled)draft.focus()}

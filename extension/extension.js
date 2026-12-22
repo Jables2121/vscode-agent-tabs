@@ -365,8 +365,12 @@ function activate(ctx){
       {label:'Restore original folder',description:label(original)}
     ];
     const pick=(items,opts)=>vscode.window.showQuickPick(items,{title:t.title,...opts});
-    const choice=await pick(options,{placeHolder:'Change chat workspace'});
+    const cwd=t.cwd;
+    const add={label:'Add to workspace',description:label(cwd||'')};
+    const canAdd=cwd&&!inProject(cwd)&&allowedFolder(t.id,cwd);
+    const choice=await pick(canAdd?[add,...options]:options,{placeHolder:'Change chat workspace'});
     if(!choice)return;
+    if(choice===add)return {addFolder:cwd};
     if(choice===options[3])return [original];
     if(choice===options[1]){
       const [uri]=await vscode.window.showOpenDialog({canSelectFiles:false,canSelectFolders:true,canSelectMany:false,openLabel:'Use folder'})||[];
@@ -439,44 +443,58 @@ function activate(ctx){
       }
     }
   }
-  async function useChatFolder(id,expected,add){
+  async function useChatFolder(id,expected,add,proceed){
     if(moving.has(id))return post('workspaceEnd',{id,message:'A folder change is in progress.'});
     moving.add(id);
-    let folder,message='';
-    try{
-      checkLocal();
-      const t=threads.get(id),cwd=localPath(t.cwd);
-      if(!cwd||/^[\\/]{2}/.test(cwd)||!sameFolder(cwd,expected)||running.has(id)||t.provider!=='openai')
-        throw Error('Check the chat and its folder, then refresh Agent Tabs.');
-      const current=await actualFolder(await ensure(),t);
-      if(!sameFolder(cwd,current.cwd)||current.modelProvider!=='openai')
-        throw Error('The chat folder or provider changed. Refresh Agent Tabs.');
-      const info=folderInfo(t,cwd);
-      if(!add&&info.roots.length>1)throw Error('This chat uses multiple folders. Add them to the workspace first.');
-      await checkRoots([cwd],cwd);
-      if(!inProject(cwd)){
-        if(add){
-          await addFolder(id,cwd);
-          return;
+    let result,message='';
+    try{result=await applyChatFolder(id,expected,add,proceed)}
+    catch(e){message=e.message}
+    finally{moving.delete(id);post('workspaceEnd',{id,message,...result})}
+  }
+  async function applyChatFolder(id,expected,add,proceed=false){
+    checkLocal();
+    const t=threads.get(id),cwd=localPath(t.cwd);
+    if(!cwd||/^[\\/]{2}/.test(cwd)||!sameFolder(cwd,expected)||running.has(id)||t.provider!=='openai')
+      throw Error('Check the chat and its folder, then refresh Agent Tabs.');
+    const current=await actualFolder(await ensure(),t);
+    if(!sameFolder(cwd,current.cwd)||current.modelProvider!=='openai')
+      throw Error('The chat folder or provider changed. Refresh Agent Tabs.');
+    const info=folderInfo(t,cwd);
+    if(!add&&info.roots.length>1)throw Error('This chat uses multiple folders. Add them to the workspace first.');
+    await checkRoots([cwd],cwd);
+    if(!inProject(cwd)){
+      if(add){
+        // Switching from a single folder restarts the extension host. Custom
+        // editors can veto that restart even when their documents are saved.
+        if(!proceed&&folders().length===1&&!vscode.workspace.workspaceFile&&vscode.TabInputCustom){
+          const editors=vscode.window.tabGroups.all.flatMap(group=>group.tabs)
+            .filter(tab=>tab.input instanceof vscode.TabInputCustom).map(tab=>tab.label);
+          if(editors.length){
+            const names=[...new Set(editors)].join(', ');
+            return {restartFolder:cwd,message:'Adding a second folder restarts extensions. Save and close these custom editors, then retry to avoid a restart prompt: '+names};
+          }
         }
-        confirmed.set(id,cwd);
+        await addFolder(id,cwd);
+        return;
       }
-      folder=folderInfo(t,cwd);
-      Object.assign(t,folder);
-    }catch(e){message=e.message}
-    finally{moving.delete(id);post('workspaceEnd',{id,message,folder})}
+      confirmed.set(id,cwd);
+    }
+    const folder=folderInfo(t,cwd);
+    Object.assign(t,folder);
+    return {folder};
   }
   async function changeWorkspace(id){
     const t=threads.get(id);
     if(!t||moving.has(id))return post('workspaceEnd',{id,message:'Wait for the chat update to finish.'});
     moving.add(id);
-    let message='';
+    let result,message='';
     try{
       checkLocal();
       if(running.has(id)||recording?.id===id||t.provider!=='openai')throw Error('Choose an idle OpenAI chat first.');
       const original=savedFolder(id)?.original||localPath(t.listed)||t.cwd;
       const selected=await chooseWorkspace(t,original);
       if(!selected)return;
+      if(selected.addFolder){result=await applyChatFolder(id,selected.addFolder,true);return}
       const roots=selected.map(localPath),cwd=roots[0];
       checkLocal();
       if(!cwd||/^[\\/]{2}/.test(cwd)||!(await fs.promises.stat(cwd).catch(()=>null))?.isDirectory())
@@ -513,7 +531,7 @@ function activate(ctx){
       message='Workspace changed to '+label(cwd);
       await refresh(false);
     }catch(e){message='Workspace change failed · '+e.message}
-    finally{moving.delete(id);post('workspaceEnd',{id,message})}
+    finally{moving.delete(id);post('workspaceEnd',{id,message,...result})}
   }
   async function loadArchive(){
     const epoch=++archiveEpoch;
@@ -997,7 +1015,7 @@ function activate(ctx){
       }
       case 'read':return read(id,m.more);
       case 'workspace':return changeWorkspace(id);
-      case 'continueHere':case 'addWorkspace':return useChatFolder(id,m.cwd,m.type==='addWorkspace');
+      case 'continueHere':case 'addWorkspace':return useChatFolder(id,m.cwd,m.type==='addWorkspace',m.proceed===true);
       case 'openFolder':{
         checkLocal();
         const cwd=localPath(threads.get(id).cwd);
