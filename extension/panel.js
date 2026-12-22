@@ -617,6 +617,18 @@ function controls(){
   updateActivity(st);
   chips(st);
 }
+// Let the Markdown lexer handle code spans and fenced examples before citations.
+marked.use({extensions:[{
+  name:'fileCitation',level:'inline',
+  start(src){return src.indexOf(':codex-file-citation{')},
+  tokenizer(src){
+    const match=/^:codex-file-citation\{((?:[^"}\r\n]|"[^"\r\n]*")*)\}/.exec(src);
+    if(!match)return;
+    const file=/(?:^|\s)path="([^"]+)"/.exec(match[1])?.[1];
+    if(!file||!/^(?:[a-z]:[\\/]|\/(?![\\/]))/i.test(file))return;
+    return {type:'fileCitation',raw:match[0],file};
+  }
+}]});
 function format(box,text){
   // Only consume lexer tokens. Never inject chat HTML or fetch images.
   function render(parent,tokens){
@@ -653,11 +665,17 @@ function format(box,text){
             });
           }break;
         }
+        case 'fileCitation':{
+          const id=active,href=t.file;
+          const label=href.split(/[\\/]/).pop()||href;
+          parent.append(button(label,href,()=>tell('file',{id,href,citation:true}),'file'));
+          break;
+        }
         case 'link':{
           let link=parent;
           if(/^https?:\/\//i.test(t.href)){
             link=add('a');link.href=t.href;link.title=t.href;link.rel='noopener noreferrer';
-          }else if(!/^(?:[a-z][\w+.-]*:|[\\/]{2}|#)/i.test(t.href)){
+          }else if(/^[a-z]:[\\/]/i.test(t.href)||!/^(?:[a-z][\w+.-]*:|[\\/]{2}|#)/i.test(t.href)){
             const id=active;
             link=button('',t.href,()=>tell('file',{id,href:t.href}),'file');parent.append(link);
           }

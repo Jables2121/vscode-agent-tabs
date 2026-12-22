@@ -450,6 +450,30 @@ function stubTurn(){
   sendToUI({data:{type:'history',id:'0',messages:[{who:'Codex',text:md}]}});
   const walk=n=>[n,...(n.children||[]).flatMap(walk)];
   const showRows=messages=>sendToUI({data:{type:'history',id:'0',messages}});
+  {
+    const pdf=path.join(root,'Handwheel Wiring #1.pdf');
+    fs.writeFileSync(pdf,'fixture');
+    const href=pdf.replaceAll('\\','/');
+    const cite=':codex-file-citation{path="'+href+'" purpose="output"}';
+    const example=':codex-file-citation{path="G:/Example/output/pdf/Example-Guide.pdf" purpose="output"}';
+    showRows([{who:'Codex',text:example+'\n\nSee '+cite+' and `'+cite+'`.'}]);
+    const links=walk(get('log')).filter(n=>n.className==='file');
+    assert.equal(links.length,2);
+    assert.equal(links[0].textContent,'Example-Guide.pdf');
+    assert.equal(links[1].title,href);
+    assert(walk(get('log')).some(n=>n.tagName==='code'&&n.textContent===cite));
+    const original=vs.env.openExternal,opened=[];
+    vs.env.openExternal=async uri=>{opened.push(uri.fsPath);return true};
+    links[1].click();
+    await wait(()=>opened.length===1);
+    assert.equal(opened[0],fs.realpathSync.native(pdf));
+    for(const bad of ['../outside.pdf','https://example.org/test.pdf','//host/share/test.pdf','missing.pdf']){
+      await listeners.at(-1)({type:'file',id:'0',href:bad,citation:true});
+    }
+    assert.equal(opened.length,1);
+    vs.env.openExternal=original;
+    console.log('File citation labels, code examples, PDF opening and invalid paths passed');
+  }
   const savedImages=()=>walk(get('log')).filter(n=>n.tagName==='img');
   const saved=serverModule.messages([{items:[{type:'userMessage',content:[
     {type:'text',text:'See screenshots'},{type:'image',url:screenshot},{type:'image',url:screenshot}

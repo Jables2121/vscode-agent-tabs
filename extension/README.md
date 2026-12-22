@@ -60,6 +60,7 @@ Agent Tabs lets you read chats across workspaces. To keep commands and edits in 
 
 - **This workspace** includes chats whose working folder is an open VS Code folder or a subfolder. Confirming an outside folder for replies leaves it under **All folders**.
 - **Ctrl+F** searches loaded conversation text. Enter and Shift+Enter move between matches. Escape closes search. Use **Load earlier messages** for older turns. The down arrow returns to the latest message.
+- Click a Codex file citation to open the file. Hover to see the full path. PDFs use the default system viewer. Links must stay inside the workspace or the chat folder approved for this session.
 - Hover over a message for its local timestamp when available. Older messages can use the start or end time of their turn. The copy button beneath a reply copies the Markdown source.
 - The composer grows with the draft up to 35% of the panel height. Draft text is saved locally per workspace and chat. Attachments, pasted screenshots and queued follow-ups stay in memory only.
 

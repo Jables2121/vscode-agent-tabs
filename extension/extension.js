@@ -1013,12 +1013,24 @@ function activate(ctx){
       case 'file':{
         checkLocal();
         const cwd=threads.get(id).cwd;
-        if(!inProject(cwd)||typeof m.href!=='string'||/^[a-z]+:|^[\\/]{2}/i.test(m.href))return;
-        const file=path.resolve(cwd,decodeURIComponent(m.href.split('#')[0]));
-        if(!inProject(file)||!inProject(await fs.promises.realpath(file)))throw Error('Link is outside the workspace.');
-        const uri=vscode.Uri.file(file);
-        if((await fs.promises.stat(file)).isDirectory())await vscode.commands.executeCommand('revealInExplorer',uri);
-        else await vscode.window.showTextDocument(uri,{preview:true});
+        if(!allowedFolder(id,cwd))throw Error('Open the chat folder or choose Continue here to use file links.');
+        if(typeof m.href!=='string')return;
+        const target=m.citation===true?m.href:decodeURIComponent(m.href.split('#')[0]);
+        if(!target||/^[\\/]{2}|[\x00-\x1f]/.test(target)||target.replace(/^[a-z]:(?=[\\/])/i,'').includes(':'))throw Error('Unsupported file link.');
+        const file=path.resolve(cwd,target);
+        const inside=p=>inProject(p)||(sameFolder(confirmed.get(id),cwd)&&
+          !/^\.\.(?:[\\/]|$)/.test(path.relative(cwd,p))&&!path.isAbsolute(path.relative(cwd,p)));
+        if(!inside(file))throw Error('Link is outside the workspace.');
+        const real=await fs.promises.realpath(file).catch(e=>{
+          if(e.code==='ENOENT')throw Error('File not found: '+file);
+          throw e;
+        });
+        if(!inside(real))throw Error('Link is outside the workspace.');
+        const uri=vscode.Uri.file(real);
+        if((await fs.promises.stat(real)).isDirectory())await vscode.commands.executeCommand('revealInExplorer',uri);
+        else if(/\.pdf$/i.test(file)&&/\.pdf$/i.test(real)){
+          if(!await vscode.env.openExternal(uri))throw Error('Could not open PDF: '+file);
+        }else await vscode.commands.executeCommand('vscode.open',uri,{preview:true});
         break;
       }
       case 'stop':{
