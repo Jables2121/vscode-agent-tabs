@@ -2,6 +2,7 @@
 
 Versions 0.1.0 through 0.1.27 were reconstructed from retained VSIX packages. Each snapshot preserves the shipped extension files. Commit dates record the import. The current build scripts, tests and development documentation are included at the end of the history.
 
+- **0.1.35** — Restore queued follow-ups in a paused state, recover active chat controls and reconnect after interruptions. Prevent duplicate draft text, stale command output, abandoned chat locks and blocked workspace retries.
 - **0.1.34** — Keep Add to workspace on one line and flag open custom editors before requesting a workspace restart.
 - **0.1.33** — Add a chat’s folder to Explorer from the folder menu after choosing Continue here.
 - **0.1.32** — Render Codex file citations as clickable filenames and open local PDFs in the default viewer.

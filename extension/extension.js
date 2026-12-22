@@ -90,6 +90,24 @@ function activate(ctx){
     void Promise.resolve(ctx.globalState.update(usageKey(id),value)).catch(()=>{});
   }
   const attachments=new Map();
+  // Keep attachment bytes in this host only. A new host must ask for them again.
+  const queues=new Map();
+  function saveQueue(id,rows){
+    const previous=queues.get(id);
+    rows=rows.map(q=>({...q,images:q.images??previous?.find(old=>old.key===q.key)?.images??[]}));
+    if(rows.length)queues.set(id,rows);
+    else queues.delete(id);
+    const saved=rows.map(q=>({key:q.key,text:q.text,editing:q.editing,cwd:q.cwd,
+      missing:q.missing||q.images.length+q.files.length,images:[],files:[]}));
+    return ctx.workspaceState.update('queue.'+id,saved.length?saved:undefined);
+  }
+  function acceptedInput(id,key,text){
+    // Delivery can complete while the webview is gone.
+    const rows=queues.get(id)||ctx.workspaceState.get('queue.'+id);
+    if(key&&rows)void Promise.resolve(saveQueue(id,rows.filter(q=>q.key!==key))).catch(e=>fail(e));
+    if(!key&&ctx.workspaceState.get('draft.'+id)===text)
+      void Promise.resolve(ctx.workspaceState.update('draft.'+id,undefined)).catch(e=>fail(e));
+  }
   const freshChats=new Map(),questions=new Map(),diffs=new Map();
   function answer(key,values){
     const q=questions.get(key);if(!q)return;
@@ -176,7 +194,7 @@ function activate(ctx){
       post('models',{models});
     }).catch(()=>{if(current()){models=[];post('models',{models})}});
   }
-  let connection,connecting,view,threads=new Map(),loading=0;
+  let connection,connecting,view,threads=new Map(),loading=0,needsRestore=false,reconnectTimer;
   let destination,checking=false;
   // Only share a short-lived thread ID between windows. Never write into the project.
   function requestFile(cwd){
@@ -297,9 +315,15 @@ function activate(ctx){
     if(connecting)return connecting;
     if(connection&&!connection.dead)return connection;
     const file=findBinary(vscode.extensions.getExtension('openai.chatgpt')?.extensionPath);
-    const s=new Server(file,folders()[0],event,e=>{
+    const s=new Server(file,folders()[0],(method,p)=>s===connection?event(method,p):undefined,e=>{
       if(s!==connection)return;
-      cancelReviews();connection=undefined;loaded.clear();running.clear();post('offline',{message:e.message});
+      const interrupted=running.size>0;
+      cancelReviews();connection=undefined;loaded.clear();running.clear();loading++;
+      post('offline',{message:e.message});
+      // One read-only recovery attempt. Never retry turn/start or turn/steer.
+      if(interrupted)reconnectTimer=setTimeout(()=>{
+        if(!disposed&&view?.visible&&!connection&&!connecting)refresh(false).catch(e=>fail(e));
+      },750);
     });
     connection=s;
     connecting=s.init();
@@ -327,16 +351,17 @@ function activate(ctx){
     return thread;
   }
   async function refresh(restore,silent=false){
+    if(restore)needsRestore=true;
     const count=++loading, s=await ensure();
     if(!silent)options(s);
     const found=await list(s);
     if(count!==loading)return;
     const next=new Map(found.map(t=>[t.id,{...t,listed:t.cwd,...folderInfo(t,savedFolder(t.id)?.cwd||t.cwd)}]));
     for(const [id,t] of freshChats){
-      if(!next.has(id))next.set(id,t);
-      else if(!t.empty)freshChats.delete(id);
+      if(t.empty||!next.has(id))next.set(id,t);
+      else freshChats.delete(id);
     }
-    if(silent&&!destination){
+    if(silent&&!destination&&!needsRestore){
       const summary=map=>JSON.stringify([...map.values()].map(t=>[t.id,t.title,t.updated,t.listed,t.model,t.reasoningEffort]));
       if(summary(next)===summary(threads))return;
     }
@@ -350,12 +375,17 @@ function activate(ctx){
     for(const id of running.keys())if(!next.has(id)&&threads.has(id))next.set(id,threads.get(id));
     threads=next;
     const selectId=chat?.local&&sameFolder(target.cwd,chat.cwd)?chat.id:undefined;
+    restore=needsRestore;
     const delivered=await post('list',{items:[...threads.values()],restore:restore?ctx.workspaceState.get('layout',{}):null,
+      queues:restore?[...threads.keys()].map(id=>[id,queues.get(id)||ctx.workspaceState.get('queue.'+id)]).filter(([,rows])=>rows?.length):[],
       prefs:ctx.workspaceState.get('preferences',{group:'category'}),owners:[...peers],
       drafts:restore?[...threads.keys()].map(id=>[id,ctx.workspaceState.get('draft.'+id)]).filter(([,text])=>text):[],
-      running:[...running.keys()],turns:[...running].map(([id,t])=>[id,t.accepted?t.turnId:null]),
+      running:[...running.keys()],turns:[...running].map(([id,t])=>[id,t.accepted?t.turnId:null,t.queueKey,t.steering]),
       selectId,missing:!!target&&!selectId,version:require('./package.json').version});
-    if(delivered!==false&&view&&destination===target)destination=undefined;
+    if(delivered!==false&&view&&count===loading){
+      needsRestore=false;
+      if(destination===target)destination=undefined;
+    }
   }
   async function chooseWorkspace(t,original){
     const options=[
@@ -417,7 +447,15 @@ function activate(ctx){
     const key=createHash('sha256').update(JSON.stringify(roots.map(localPath))).digest('hex');
     return path.join(ctx.globalStorageUri.fsPath,'add-'+key+'.json');
   }
-  let adding=false,pendingAddition;
+  let adding=false,pendingAddition,additionTimer;
+  function finishAddition(){
+    clearTimeout(additionTimer);
+    adding=false;
+    if(pendingAddition){
+      void fs.promises.unlink(pendingAddition).catch(()=>{});
+      pendingAddition=undefined;
+    }
+  }
   async function addFolder(id,cwd){
     if(adding)throw Error('Wait for the previous folder change to finish.');
     const roots=folders(),restart=roots.length===1&&!vscode.workspace.workspaceFile;
@@ -436,6 +474,8 @@ function activate(ctx){
       if(JSON.stringify(roots)!==JSON.stringify(folders()))throw Error('Workspace changed. Try again.');
       accepted=vscode.workspace.updateWorkspaceFolders(roots.length,0,{uri:vscode.Uri.file(cwd)});
       if(!accepted)throw Error('VS Code could not add the folder. Check Explorer and try again.');
+      // VS Code may accept the request and then cancel the restart without an event.
+      if(adding)additionTimer=setTimeout(finishAddition,10000);
     }finally{
       if(!accepted){
         adding=false;
@@ -576,7 +616,13 @@ function activate(ctx){
     finally{moving.delete(id);post('moveEnd',{id})}
   }
   async function read(id,more=false){
-    if(!threads.has(id)||running.has(id))return;
+    if(!threads.has(id))return;
+    const task=running.get(id);
+    if(task){
+      const data=await history(await ensure(),id,limits.get(id)||20);
+      if(running.get(id)===task)post('snapshot',{id,...data,marks:ctx.workspaceState.get('marks.'+id,[])});
+      return;
+    }
     const cached=ctx.globalState.get(usageKey(id));
     if(validUsage(cached))post('context',{id,...cached});
     if(freshChats.get(id)?.empty)return post('history',{id,messages:[],more:false,active:false});
@@ -584,6 +630,7 @@ function activate(ctx){
     const s=await ensure(),t=threads.get(id);
     if(!t)return;
     const [data,current]=await Promise.all([history(s,id,n),actualFolder(s,t)]);
+    if(connection!==s)return;
     if(!running.has(id)&&threads.get(id)===t){
       if(!more&&(!cached||current.updatedAt*1000>cached.at)){
         void savedUsage(current).then(value=>{
@@ -695,10 +742,10 @@ function activate(ctx){
     for(const file of files)attachments.get(id)?.delete(file.path);
     post('attachments',{id,files:[...(attachments.get(id)?.values()||[])]});
   }
-  async function steer({id,turnId,text,paths=[],images=[]}){
+  async function steer({id,turnId,text,paths=[],images=[],queueKey}){
     const task=running.get(id),s=connection;
     if(task?.steering)return;
-    if(task)task.steering=true;
+    if(task)task.steering=queueKey||true;
     try{
       const verify=()=>{
         checkLocal();
@@ -714,18 +761,19 @@ function activate(ctx){
       verify();
       const reply=await s.call('turn/steer',{threadId:id,expectedTurnId:turnId,input});
       if(reply.turnId!==turnId)throw Error('Unexpected turn response. Check history before retrying.');
+      acceptedInput(id,queueKey,text);
       post('steered',{id,turnId,text,files});
       consumeFiles(id,files);
     }catch(e){
       post('steerFailed',{id,turnId,message:'Could not steer · '+e.message});
     }finally{if(task)task.steering=false}
   }
-  async function send(id,text,model,effort,reviewer,paths=[],images=[],mode){
+  async function send(id,text,model,effort,reviewer,paths=[],images=[],mode,queueKey){
     if(moving.has(id))return post('rejected',{id,text,message:'Wait for the chat update to finish.'});
     const t=threads.get(id);
     if(running.has(id))return post('activity',{id,text:'Already working…'});
     if(!t||(!text?.trim()&&!images?.length&&!paths?.length))return post('rejected',{id,text,message:'Refresh Agent Tabs and check the message before sending.'});
-    const task={};running.set(id,task);
+    const task={queueKey};running.set(id,task);
     let stage='Checking chat';
     try{
       checkLocal();
@@ -774,6 +822,8 @@ function activate(ctx){
       task.accept=()=>{
         task.accept=null;
         task.accepted=true;
+        t.empty=false;
+        acceptedInput(id,queueKey,text);
         freshChats.delete(id);
         scheduleRelease();
         post('sent',{id,text,files,turnId:task.turnId});
@@ -783,8 +833,8 @@ function activate(ctx){
       task.turnId=reply.turn.id;
       if(running.get(id)===task)task.accept?.();
     }catch(e){
-      if(task.accepted)return;
-      if(running.get(id)===task){cancelReviews(id);running.delete(id)}
+      if(task.accepted||running.get(id)!==task)return;
+      cancelReviews(id);running.delete(id);
       post('rejected',{id,text,message:stage+' failed · '+e.message});if(!freshChats.has(id))loaded.delete(id);
     }
   }
@@ -979,6 +1029,12 @@ function activate(ctx){
       return ctx.workspaceState.update('preferences',{model,effort,reviewer,group,refresh,protect,notify});
     }
     if(m.type==='archives')return loadArchive();
+    if(m.type==='queue'&&threads.has(id)&&Array.isArray(m.rows))return saveQueue(id,m.rows);
+    if(m.type==='abandon'&&freshChats.get(id)?.empty&&!running.has(id)&&!moving.has(id)){
+      freshChats.delete(id);loaded.delete(id);threads.delete(id);limits.delete(id);
+      scheduleRelease();
+      return;
+    }
     if(m.type==='archive'||m.type==='restore')return moveChat(id,m.type==='restore');
     if(m.type==='layout'){
       const valid=a=>Array.isArray(a)?[...new Set(a.filter(x=>threads.has(x)))]:[];
@@ -986,7 +1042,7 @@ function activate(ctx){
           autoReview:valid(m.autoReview),manualReview:valid(m.manualReview),sort:m.sort==='recent'?'recent':'title'});
     }
     if(m.type==='steer'&&typeof m.text==='string')return steer(m);
-    if(m.type==='send'&&typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths,m.images,m.mode);
+    if(m.type==='send'&&typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths,m.images,m.mode,m.queueKey);
     if(!threads.has(id))return;
     switch(m.type){
       case 'diff':return showDiff(m.file);
@@ -1066,7 +1122,7 @@ function activate(ctx){
     }
   }
   function dispose(){
-    disposed=true;clearInterval(heartbeat);
+    disposed=true;view=undefined;loading++;clearInterval(heartbeat);clearTimeout(additionTimer);clearTimeout(reconnectTimer);
     for(const file of copies)discardCopy(file);
     if(published)void fs.promises.unlink(presence).catch(()=>{});
     clearTimeout(releaseTimer);cancelReviews();stopVoice();const s=connection;connection=undefined;s?.dispose();loaded.clear();running.clear()
@@ -1074,11 +1130,7 @@ function activate(ctx){
   ctx.subscriptions.push(
     {dispose},
     vscode.workspace.onDidChangeWorkspaceFolders(()=>{
-      adding=false;
-      if(pendingAddition){
-        void fs.promises.unlink(pendingAddition).catch(()=>{});
-        pendingAddition=undefined;
-      }
+      finishAddition();
       if(view)refresh(false).catch(e=>fail(e));
     }),
     vscode.workspace.registerTextDocumentContentProvider('saved-chat-diff',{provideTextDocumentContent:uri=>diffs.get(uri.toString())||''}),
@@ -1098,7 +1150,14 @@ function activate(ctx){
         const nonce=randomBytes(18).toString('hex');
         const listener=w.onDidReceiveMessage(m=>handle(m).catch(e=>fail(e,m.id)));
         v.onDidChangeVisibility?.(()=>{if(view===v){if(!v.visible)stopVoice();scheduleRelease()}});
-        v.onDidDispose(()=>{listener.dispose();if(view===v){cancelReviews();stopVoice();attachments.clear();view=undefined;scheduleRelease()}});
+        v.onDidDispose(()=>{listener.dispose();if(view===v){
+          cancelReviews();stopVoice();
+          for(const [id,entries] of attachments){
+            const keep=new Set(queues.get(id)?.flatMap(q=>q.files.map(f=>f.path)));
+            for(const file of entries.keys())if(!keep.has(file))entries.delete(file);
+          }
+          view=undefined;scheduleRelease();
+        }});
         w.html=resource('panel.html').replaceAll('NONCE',nonce).replace('/*CSS*/',()=>resource('style.css')).replace('/*JS*/',()=>resource('marked.min.js')+'\n;'+resource('panel.js'));
       }
     },{webviewOptions:{retainContextWhenHidden:true}})

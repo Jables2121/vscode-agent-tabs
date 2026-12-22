@@ -33,7 +33,7 @@ const sample=['CONFIG: Feeder','GIT: Example','REVIEW: Example','Build fixtures'
  .map((name,i)=>({id:String(i),name,source:'vscode',parentThreadId:i===5?'0':null,cwd:root,modelProvider:'openai'}));
 // Replace the entire server in memory. Tests never start Codex or access any real user data.
 class FakeServer {
-  constructor(file,cwd,event){this.notify=event;this.changed=fake?.changed;fake=this}
+  constructor(file,cwd,event,disconnect){this.notify=event;this.disconnect=disconnect;this.changed=fake?.changed;fake=this}
   async init(){return this}
   async close(){this.closed=true}
   dispose(){}
@@ -176,14 +176,14 @@ class Element{
  click(){assert(!this.disabled,'disabled: '+this.id);this.onclick()}
 }
 const wait=async f=>{for(let n=0;n<200;n++){if(f())return;await new Promise(r=>setTimeout(r,20))}throw Error('Timed out '+f)};
-let fields,sendToUI,fake,doc;
+let fields,sendToUI,fake,doc,disposeView;
 const get=id=>fields[id];
 const findRow=name=>get('results').children.find(row=>row.className.startsWith('row')&&row.textContent.includes(name));
 const tab=n=>get('tabs').children[n].children[0];
 async function launch(){
  let html;
- const web={postMessage:m=>{if(m.type==='problem'||m.type==='offline')console.error(m);sendToUI({data:m})},onDidReceiveMessage:f=>listeners.push(f),set html(s){html=s}};
- provider.resolveWebviewView({webview:web,visible:true,onDidDispose(){}});
+ const web={postMessage:m=>{if(m.type==='problem'||m.type==='offline')console.error(m);sendToUI({data:m})},onDidReceiveMessage:f=>{listeners.push(f);return {dispose(){listeners.pop()}}},set html(s){html=s}};
+ provider.resolveWebviewView({webview:web,visible:true,onDidDispose(fn){disposeView=fn}});
  const ids=[...html.matchAll(/id="(\w+)"/g)].map(m=>m[1]);fields=Object.fromEntries(ids.map(id=>[id,new Element('',id)]));
  const script=html.match(/<script nonce=".+?">([\s\S]*?)<\/script>/)[1];
  const document={createElement:s=>new Element(s),getElementById:get,createTextNode:s=>({textContent:s})};
@@ -196,9 +196,9 @@ async function launch(){
  get('log').getBoundingClientRect=()=>({top:0});
  const context={document,requestAnimationFrame:f=>f(),window:{addEventListener:(k,f)=>sendToUI=f},acquireVsCodeApi:()=>({postMessage:m=>listeners.at(-1)(m)})};
  class Highlight extends Set{constructor(...ranges){super(ranges)}}
- Object.assign(context,{CSS:{highlights:new Map()},Highlight,NodeFilter:{SHOW_TEXT:4}});
+ Object.assign(context,{crypto:require('node:crypto'),CSS:{highlights:new Map()},Highlight,NodeFilter:{SHOW_TEXT:4}});
  context.FileReader=class{readAsDataURL(file){this.result=file.url;this.onload()}};
- vm.runInNewContext(script,context);await wait(()=>findRow('CONFIG:')||get('tabs').children.length===2)
+ vm.runInNewContext(script,context);await wait(()=>findRow('CONFIG:')||get('tabs').children.length>0)
  assert.equal(context.displayFolder('g:\\Example'),'G:\\Example');
  assert.equal(context.displayFolder('c:/Users/Example'),'C:/Users/Example');
  for(const path of ['\\\\server\\share','/home/example','D:\\MixedCase',''])assert.equal(context.displayFolder(path),path);
@@ -366,7 +366,18 @@ function stubTurn(){
   vs.workspace.rejectAdd=true;
   get('addWorkspace').click();await wait(()=>get('notice').textContent.includes('could not add'));
   assert(!get('locked').hidden);
-  vs.workspace.rejectAdd=false;get('addWorkspace').click();
+  vs.workspace.rejectAdd=false;
+  const update=vs.workspace.updateWorkspaceFolders,timer=global.setTimeout;
+  let expire;
+  try{
+    vs.workspace.updateWorkspaceFolders=()=>true;
+    global.setTimeout=(fn,ms,...args)=>ms===10000?(expire=fn,undefined):timer(fn,ms,...args);
+    await listeners.at(-1)({type:'addWorkspace',id:'0',cwd:root});
+    await listeners.at(-1)({type:'addWorkspace',id:'0',cwd:root});
+    assert(get('notice').textContent.includes('previous folder'));
+    expire();
+  }finally{vs.workspace.updateWorkspaceFolders=update;global.setTimeout=timer}
+  get('addWorkspace').click();
   await wait(()=>!get('draft').disabled&&vs.workspace.workspaceFolders.length===2);
   assert.equal(vs.workspace.workspaceFolders[1].uri.fsPath,root);
   assert.equal(get('draft').value,'Draft 1');assert.equal(storage.active,'0');
@@ -673,8 +684,10 @@ function stubTurn(){
   assert.equal(get('previews').children.length,1);
   fake.conflicts=2;fake.holdStart=true;assert(enter());
   await wait(()=>fake.release);assert.equal(get('draft').value,'Hello world');
+  assert(get('draft').readOnly);assert(enter({shiftKey:true}));assert.equal(get('draft').value,'Hello world');
   assert(enter());assert.equal(sent,0);
   fake.holdStart=false;fake.release();await wait(()=>sent===1);
+  assert(!get('draft').readOnly);
   assert.equal(fake.conflicts,0);
   vs.window.focusChanged({focused:false});
   await new Promise(resolve=>setTimeout(resolve,550));
@@ -820,6 +833,43 @@ function stubTurn(){
   assert.equal(get('draft').value,'Test edits');assert.equal(sent,7);
   console.log('Bookmarks, window indicator, notifications, export, code copy, drop, rename and edit branch passed');
   console.log('Plan mode, queued edits, completion marker, settings, protected pins, reopen, fork, create and automatic refresh passed');
+  tab(storage.tabs.indexOf('7')).click();type('');
+  get('tabs').children[storage.tabs.indexOf('7')].onauxclick(middle);
+  const abandoned=fake;
+  vs.window.focusChanged({focused:false});await wait(()=>abandoned.closed);
+  vs.window.focusChanged({focused:true});
+  tab(0).click();await wait(()=>fake!==abandoned&&!get('draft').disabled);
+  type('Recovery test');enter();await wait(()=>sent===8);
+  type('First');enter();type('Second');await paste([shot]);enter();
+  assert.equal(drafts.get('queue.0').length,2);
+  assert(!JSON.stringify(drafts.get('queue.0')).includes(screenshot));
+  disposeView();
+  await launch();await wait(()=>get('log').textContent.includes('External encoder scale'));
+  assert.equal(get('send').title,'Stop');assert(!get('send').disabled&&!get('draft').disabled);
+  assert.equal(rows().length,2);assert(!rows()[1].children[1].disabled);
+  action(1);await wait(()=>rows().length===1);
+  assert.equal(fake.steers[0][1].url,screenshot);
+  type('Replacement');await paste([shot]);enter();
+  type('Third');enter();assert.equal(rows().length,3);
+  fake.notify('item/commandExecution/outputDelta',{threadId:'0',itemId:'old',delta:'old output'});
+  assert(get('log').textContent.includes('old output'));
+  const lost=fake;lost.disconnect(Error('Mock disconnect'));
+  assert(get('draft').disabled);assert(!get('log').textContent.includes('old output'));
+  await wait(()=>fake!==lost&&!get('draft').disabled);
+  assert.equal(sent,8);assert(rows()[0].textContent.includes('Paused'));
+  type('After recovery');enter();await wait(()=>sent===9);
+  lost.notify('turn/completed',{threadId:'0',turn:{id:'abc',status:'completed'}});
+  assert.equal(get('send').title,'Stop');assert(!get('log').textContent.includes('old output'));
+  complete();await wait(()=>!get('choice').disabled);
+  ctx.subscriptions[0].dispose();ctx.subscriptions=[];ext.activate(ctx);await launch();
+  await wait(()=>get('log').textContent.includes('External encoder scale'));
+  assert.equal(sent,9);assert.equal(rows().length,3);
+  assert(rows()[0].textContent.includes('First'));assert(rows()[2].textContent.includes('Third'));
+  assert(rows()[1].textContent.includes('Reattach'));assert(rows()[1].children[1].disabled);
+  for(let i=0;i<3;i++)rows()[0].children[2].click();
+  assert.equal(rows().length,0);
+  assert(!drafts.get('queue.0'));
+  console.log('Abandoned chat release, sidebar recreation, offline recovery and paused queue persistence passed');
   }
  }finally{ctx.subscriptions[0].dispose()}
 })().catch(e=>{console.error(e);process.exitCode=1})
