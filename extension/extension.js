@@ -1039,7 +1039,9 @@ function activate(ctx){
     if(m.type==='layout'){
       const valid=a=>Array.isArray(a)?[...new Set(a.filter(x=>threads.has(x)))]:[];
       return ctx.workspaceState.update('layout',{tabs:valid(m.tabs),pins:valid(m.pins),active:threads.has(m.active)?m.active:null,
-          autoReview:valid(m.autoReview),manualReview:valid(m.manualReview),sort:m.sort==='recent'?'recent':'title'});
+          autoReview:valid(m.autoReview),manualReview:valid(m.manualReview),
+          collapsed:Array.isArray(m.collapsed)?m.collapsed.filter(k=>typeof k==='string'):[],
+          sort:['title','recent'].includes(m.sort)?m.sort:'groups'});
     }
     if(m.type==='steer'&&typeof m.text==='string')return steer(m);
     if(m.type==='send'&&typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths,m.images,m.mode,m.queueKey);

@@ -12,7 +12,7 @@
 </dialog>
 <header><button id="picker">Chats</button><div id="tabs" aria-label="Open chats"></div><button id="newChat" title="New chat">＋</button><button id="preferences" title="Agent Tabs settings">⚙</button><button id="refresh" title="Refresh saved chats" aria-label="Refresh saved chats">↻</button></header>
 <dialog id="prefs"><strong>Workspace settings</strong>
-<label>Group chats<select id="groupBy"><option value="">None</option><option value="workspace">Workspace</option><option value="category">Title prefix</option></select></label>
+<label>Group by<select id="groupBy"><option value="category">Title prefix</option><option value="workspace">Workspace</option></select></label>
 <label>Default model<select id="defaultModel"></select></label>
 <label>Reasoning<select id="defaultEffort"></select></label>
 <label>Default approval<select id="defaultReview"><option value="user">Ask for approval</option><option value="auto_review">Approve for me</option></select></label>
@@ -26,7 +26,7 @@
 <div id="filters">
 <input type="search" id="search" placeholder="Search chats or folders" aria-label="Search chats or folders">
 <select id="scope" aria-label="Chat filter"><option value="all">All folders</option><option value="local">This workspace</option><option value="archived">Archived</option></select>
-<select id="sort" aria-label="Sort chats" title="Sort chats" disabled><option value="title">A–Z</option><option value="recent">Recent</option></select>
+<select id="sort" aria-label="Chat list view" title="Chat list view" disabled><option value="groups">Groups</option><option value="title">A–Z</option><option value="recent">Recent</option></select>
 </div>
 <div id="results">Loading local conversations…</div>
 </section>

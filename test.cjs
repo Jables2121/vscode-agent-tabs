@@ -198,7 +198,7 @@ async function launch(){
  class Highlight extends Set{constructor(...ranges){super(ranges)}}
  Object.assign(context,{crypto:require('node:crypto'),CSS:{highlights:new Map()},Highlight,NodeFilter:{SHOW_TEXT:4}});
  context.FileReader=class{readAsDataURL(file){this.result=file.url;this.onload()}};
- vm.runInNewContext(script,context);await wait(()=>findRow('CONFIG:')||get('tabs').children.length>0)
+ vm.runInNewContext(script,context);await wait(()=>findRow('')||get('tabs').children.length>0)
  assert.equal(context.displayFolder('g:\\Example'),'G:\\Example');
  assert.equal(context.displayFolder('c:/Users/Example'),'C:/Users/Example');
  for(const path of ['\\\\server\\share','/home/example','D:\\MixedCase',''])assert.equal(context.displayFolder(path),path);
@@ -233,10 +233,22 @@ function stubTurn(){
   }
   assert.equal(vs.commands.last,undefined,'ordinary launches must not force the sidebar open');
   const listTitles=()=>get('results').children.filter(n=>n.className.startsWith('row')).map(x=>x.children[0].children[0].textContent);
+  const setSort=value=>{get('sort').value=value;get('sort').onchange()};
+  const buckets=()=>get('results').children.filter(n=>n.className==='bucket');
+  assert.equal(get('sort').value,'groups');
+  assert.deepEqual(listTitles(),['Feeder','Example','Build fixtures','Example']);
+  assert(findRow('Feeder').children[0].title.startsWith('CONFIG: Feeder'));
+  buckets()[0].click();assert(!findRow('Feeder'));
+  disposeView();await launch();
+  assert.equal(get('sort').value,'groups');assert(!findRow('Feeder'));
+  get('search').value='config:';get('search').oninput();assert.deepEqual(listTitles(),['Feeder']);
+  get('search').value='';get('search').oninput();assert(!findRow('Feeder'));
+  buckets()[0].click();setSort('title');assert.equal(buckets().length,0);
+  disposeView();await launch();assert.equal(get('sort').value,'title');
   const rows=listTitles();
   assert.deepEqual(rows,['Build fixtures','CONFIG: Feeder','GIT: Example','REVIEW: Example']);
-  const setSort=value=>{get('sort').value=value;get('sort').onchange()};
   setSort('recent');assert.deepEqual(listTitles(),sample.slice(0,4).map(x=>x.name));
+  assert.equal(buckets().length,0);
   assert.equal(storage.sort,'recent');
   const drag=()=>{
     get('tabs').children[0].ondragstart({dataTransfer:{setData(){}}});
@@ -246,6 +258,10 @@ function stubTurn(){
   console.log('Filtered sample chats',rows);assert.equal(rows.length,4);assert(!rows.some(x=>/Guardian|Subtask/.test(x)));
   findRow('CONFIG:').children[1].click();
   assert.equal(storage.pins.length,1);
+  setSort('groups');assert.equal(listTitles()[0],'CONFIG: Feeder');
+  assert(!buckets().some(b=>b.textContent.includes('CONFIG')));
+  setSort('title');
+  console.log('Grouped titles, persistent collapse, temporary search expansion, flat views and pins passed');
   assert.deepEqual(listTitles(),[rows[1],rows[0],...rows.slice(2)]);
   const archiveButton=()=>findRow('Build fixtures')?.children.at(-1);
   const scope=value=>{get('scope').value=value;get('scope').onchange()};
@@ -809,7 +825,8 @@ function stubTurn(){
   get('defaultModel').onchange();
   assert.deepEqual(get('defaultEffort').children.slice(1).map(n=>n.textContent),offered);
   get('defaultEffort').value='high';get('savePrefs').click();
-  get('picker').click();assert(get('results').textContent.includes('CONFIG · 1'));
+  get('picker').click();assert.equal(buckets().length,0);
+  setSort('groups');assert(buckets().some(b=>b.textContent.includes('GIT · 1')));
   get('tabs').children[1].oncontextmenu({preventDefault(){}});
   get('tabMenu').children[4].click();assert.equal(storage.tabs.length,2);
   get('tabs').children[1].onauxclick(middle);

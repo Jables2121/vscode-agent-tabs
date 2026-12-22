@@ -4,7 +4,7 @@
   "author":"Jables2121",
   "description":"Local Codex conversations in independent right sidebar tabs. Search, pin and resume saved chats.",
   "publisher":"local-tools-jb",
-  "version":"0.1.35",
+  "version":"0.1.36",
   "activationEvents":["*"],
   "license":"MIT",
   "engines":{"vscode":"^1.106.0"},

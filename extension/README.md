@@ -25,7 +25,7 @@ The workspace notice shows the chat’s folder and three actions.
 3. Switch tabs by title, drag to reorder, or middle-click to close an idle tab. Right-click for Rename, Pin, Archive and Close. Renaming changes the title in Codex. Pinning moves the chat to the top of the list.
 4. Use the refresh arrow for changes made in the official extension. Use **Open in Codex** for the official interface. That shortcut depends on the installed extension's local URI handler.
 
-The chat list defaults to **A–Z** by title. Choose **Recent** beside the folder filter to sort by last activity. Agent Tabs remembers the sort order per workspace. Pinned chats stay first, and sorting leaves open tabs in place.
+The chat list defaults to **Groups**. Click a heading to collapse or expand it. Chats are alphabetical within each group. A title like `CORE: Dashboard` appears as `Dashboard` under **CORE**. Hover to see the full title and folder. **A–Z** and **Recent** show one flat list by full title or latest activity. Pinned chats stay in a separate section at the top with full titles in every view. Agent Tabs remembers the view and collapsed groups per workspace. Switching views leaves open tabs in place.
 
 Choose **Archive** beside the star and confirm to move a conversation into the Codex archive. This closes its tab and removes its pin. To bring it back, select **Archived** from the **All folders** dropdown, choose **Restore** and confirm. Switch back to **All folders** to open it. These actions use Codex's archive across workspaces. Closing a tab alone never archives it.
 
