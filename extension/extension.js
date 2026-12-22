@@ -174,10 +174,10 @@ function activate(ctx){
     }
   }
   async function checkDestination(){
-    if(checking||!vscode.workspace.isTrusted||vscode.env.remoteName||folders().length!==1)return;
+    if(checking||!vscode.workspace.isTrusted||vscode.env.remoteName||!folders().length)return;
     checking=true;
     try{
-      const cwd=folders()[0],file=requestFile(cwd);
+      const roots=folders(),cwd=roots.at(-1),file=roots.length===1?requestFile(cwd):additionFile(roots);
       const claimed=file+'.'+randomBytes(12).toString('hex');
       try{await fs.promises.rename(file,claimed)}catch(e){if(e.code==='ENOENT')return;throw e}
       let data;
@@ -381,6 +381,64 @@ function activate(ctx){
     if(running.size||moving.size>1)throw Error('Wait for other Agent Tabs tasks to finish before switching folders.');
     await closeIdle(s);
     return true;
+  }
+  // A single-folder window can restart its extension host during this transition.
+  function additionFile(roots){
+    const key=createHash('sha256').update(JSON.stringify(roots.map(localPath))).digest('hex');
+    return path.join(ctx.globalStorageUri.fsPath,'add-'+key+'.json');
+  }
+  let adding=false,pendingAddition;
+  async function addFolder(id,cwd){
+    if(adding)throw Error('Wait for the previous folder change to finish.');
+    const roots=folders(),restart=roots.length===1&&!vscode.workspace.workspaceFile;
+    const file=additionFile([...roots,cwd]);
+    adding=true;
+    let accepted=false;
+    try{
+      if(restart){
+        await fs.promises.mkdir(path.dirname(file),{recursive:true});
+        await fs.promises.writeFile(file,JSON.stringify({id,expires:Date.now()+120000}));
+        pendingAddition=file;
+        if(running.size||recording||creating||moving.size>1||[...freshChats.values()].some(t=>t.empty))
+          throw Error('Finish active work and send any new chat’s first message before adding a folder. You can also use Continue here.');
+      }
+      checkLocal();
+      if(JSON.stringify(roots)!==JSON.stringify(folders()))throw Error('Workspace changed. Try again.');
+      accepted=vscode.workspace.updateWorkspaceFolders(roots.length,0,{uri:vscode.Uri.file(cwd)});
+      if(!accepted)throw Error('VS Code could not add the folder. Check Explorer and try again.');
+    }finally{
+      if(!accepted){
+        adding=false;
+        if(pendingAddition){pendingAddition=undefined;await fs.promises.unlink(file).catch(()=>{})}
+      }
+    }
+  }
+  async function useChatFolder(id,expected,add){
+    if(moving.has(id))return post('workspaceEnd',{id,message:'A folder change is in progress.'});
+    moving.add(id);
+    let folder,message='';
+    try{
+      checkLocal();
+      const t=threads.get(id),cwd=localPath(t.cwd);
+      if(!cwd||/^[\\/]{2}/.test(cwd)||!sameFolder(cwd,expected)||running.has(id)||t.provider!=='openai')
+        throw Error('Check the chat and its folder, then refresh Agent Tabs.');
+      const current=await actualFolder(await ensure(),t);
+      if(!sameFolder(cwd,current.cwd)||current.modelProvider!=='openai')
+        throw Error('The chat folder or provider changed. Refresh Agent Tabs.');
+      const info=folderInfo(t,cwd);
+      if(!add&&info.roots.length>1)throw Error('This chat uses multiple folders. Add them to the workspace first.');
+      await checkRoots([cwd],cwd);
+      if(!inProject(cwd)){
+        if(add){
+          await addFolder(id,cwd);
+          return;
+        }
+        confirmed.set(id,cwd);
+      }
+      folder=folderInfo(t,cwd);
+      Object.assign(t,folder);
+    }catch(e){message=e.message}
+    finally{moving.delete(id);post('workspaceEnd',{id,message,folder})}
   }
   async function changeWorkspace(id){
     const t=threads.get(id);
@@ -873,6 +931,7 @@ function activate(ctx){
       }
       case 'read':return read(id,m.more);
       case 'workspace':return changeWorkspace(id);
+      case 'continueHere':case 'addWorkspace':return useChatFolder(id,m.cwd,m.type==='addWorkspace');
       case 'openFolder':{
         checkLocal();
         const cwd=localPath(threads.get(id).cwd);
@@ -917,6 +976,14 @@ function activate(ctx){
   }
   ctx.subscriptions.push(
     {dispose},
+    vscode.workspace.onDidChangeWorkspaceFolders(()=>{
+      adding=false;
+      if(pendingAddition){
+        void fs.promises.unlink(pendingAddition).catch(()=>{});
+        pendingAddition=undefined;
+      }
+      if(view)refresh(false).catch(e=>fail(e));
+    }),
     vscode.workspace.registerTextDocumentContentProvider('saved-chat-diff',{provideTextDocumentContent:uri=>diffs.get(uri.toString())||''}),
     vscode.window.onDidChangeWindowState(state=>{
       focused=state.focused;

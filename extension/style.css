@@ -3,8 +3,14 @@
 #locked div{flex:1;min-width:0;overflow-wrap:anywhere}
 #lockTitle{display:block;font-weight:600}
 #lockDetail{display:block;color:var(--dim);margin-top:2px;max-height:15vh;overflow:auto}
-#lockAction{border-left:1px solid var(--border);padding:4px 9px 4px 16px;border-radius:0 8px 8px 0}
-@media(max-width:340px){#locked{gap:8px;padding:12px}#lockAction{padding:4px 6px 4px 9px}}
+#lockActions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+#lockActions button{border-left:1px solid var(--border);padding:5px 12px;border-radius:0 8px 8px 0;white-space:nowrap}
+@media(max-width:680px){
+  #locked:has(#continueHere:not([hidden])){flex-wrap:wrap;gap:8px;padding:12px}
+  #lockActions:has(#continueHere:not([hidden])){flex-basis:100%;row-gap:5px}
+  #lockActions button{padding:4px 8px}
+  #continueHere:not([hidden]){border-left:none}
+}
 #review{margin:6px 10px 10px;border-radius:14px;border:1px solid var(--border);background:var(--box);min-height:0;display:flex;flex-direction:column;max-height:45vh}
 #reviewBody{padding:13px 14px 6px;overflow:auto;overflow-wrap:anywhere;line-height:1.5}
 #reasonText{margin:6px 0;white-space:pre-wrap}

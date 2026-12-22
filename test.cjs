@@ -122,7 +122,13 @@ const vs={
   Uri:{file:fsPath=>({scheme:'file',fsPath}),from:o=>({...o,toString:()=>o.path})},
   window:{registerWebviewViewProvider(id,p){provider=p},onDidChangeWindowState(fn){this.focusChanged=fn},showWarningMessage:async()=>answer,
     showOpenDialog:async opts=>(opts.canSelectFolders?[root]:[image,path.join(winpath,'codex.exe')]).map(vs.Uri.file)},
-  workspace:{workspaceFolders:[{uri:{scheme:'file',fsPath:root}}],isTrusted:true,registerTextDocumentContentProvider(s,p){this.provider=p;return {dispose(){}}}},
+  workspace:{workspaceFolders:[{uri:{scheme:'file',fsPath:root}}],isTrusted:true,registerTextDocumentContentProvider(s,p){this.provider=p;return {dispose(){}}},
+    onDidChangeWorkspaceFolders(fn){this.changedFolders=fn;return {dispose(){}}},
+    updateWorkspaceFolders(index,count,folder){
+      assert.equal(index,this.workspaceFolders.length);assert.equal(count,0);
+      if(this.rejectAdd)return false;
+      this.workspaceFolders.push(folder);this.changedFolders();return true;
+    }},
   commands:{registerCommand(){},executeCommand(...args){this.last=args}},env:{uriScheme:'vscode'},
   extensions:{getExtension(id){assert.equal(id,'openai.chatgpt');return {extensionPath:root+'/mock'}}}
 };
@@ -288,11 +294,34 @@ function stubTurn(){
   assert.equal(get('draft').value,'Draft 2');assert(!get('weekly').hidden);
   sendToUI({data:{type:'history',id:'1',messages:[],active:true}});
   assert.equal(get('lockAction').textContent,'Retry');assert(get('composer').hidden);
+  assert(get('continueHere').hidden&&get('addWorkspace').hidden);
   get('lockAction').click();await wait(()=>!get('composer').hidden);
   assert.equal(get('draft').value,'Draft 2');
   console.log('Workspace notice, new-window action, active-turn retry and draft recovery passed');
   get('send').click();await wait(()=>get('notice').textContent.includes('Replies require a ChatGPT'));
   assert.equal(sent,0);console.log('Absent account, no API send passed');
+  workspace.fsPath=winpath;get('refresh').click();await wait(()=>!get('locked').hidden);
+  assert.equal(get('lockDetail').textContent,root);
+  assert(!get('continueHere').hidden&&!get('addWorkspace').hidden);
+  vs.workspace.isTrusted=false;get('continueHere').click();
+  await wait(()=>get('notice').textContent.includes('trusted local folder'));assert(!get('locked').hidden);
+  vs.workspace.isTrusted=true;
+  get('continueHere').click();await wait(()=>!get('draft').disabled);
+  assert.equal(get('draft').value,'Draft 2');assert.equal(workspace.fsPath,winpath);
+  assert.equal(vs.commands.last,null);assert.equal(vs.workspace.workspaceFolders.length,1);
+  tab(0).click();await wait(()=>!get('locked').hidden);
+  vs.workspace.rejectAdd=true;
+  get('addWorkspace').click();await wait(()=>get('notice').textContent.includes('could not add'));
+  assert(!get('locked').hidden);
+  vs.workspace.rejectAdd=false;get('addWorkspace').click();
+  await wait(()=>!get('draft').disabled&&vs.workspace.workspaceFolders.length===2);
+  assert.equal(vs.workspace.workspaceFolders[1].uri.fsPath,root);
+  assert.equal(get('draft').value,'Draft 1');assert.equal(storage.active,'0');
+  assert.equal(vs.commands.last,null);
+  vs.workspace.workspaceFolders.pop();vs.workspace.changedFolders();
+  await wait(()=>!get('locked').hidden);
+  workspace.fsPath=root;
+  console.log('Continue here isolation, trust, draft retention, workspace addition, rejection and removal passed');
   fake.notify('thread/tokenUsage/updated',{threadId:'1',tokenUsage:{last:{totalTokens:26},modelContextWindow:100}});
   ctx.subscriptions[0].dispose();ctx.subscriptions=[];
   storage={tabs:['0'],pins:['0'],active:'0',sort:'recent',autoReview:['1']};

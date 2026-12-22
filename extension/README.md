@@ -10,6 +10,14 @@ VS Code notifications for background replies, questions and approvals include **
 
 When you leave a VS Code window or hide the Agents sidebar, the extension releases its idle Codex connection so another window can continue the conversation. All tabs share that connection. Active turns, pending approvals and new chats awaiting their first message can delay release. Agent Tabs briefly retries a busy writer when resuming and keeps your draft if the chat stays locked. It never automatically resends a message.
 
+## Chats in other folders
+
+The workspace notice shows the chat’s folder and three actions.
+
+- **Continue here** enables replies in that single folder for this chat until reload. Explorer, the saved chat folder and the **This workspace** filter stay unchanged.
+- **Add to workspace** adds the folder to Explorer in this window. VS Code may restart extensions when switching to a multi-root workspace. Finish active work first. In-memory attachments and queued follow-ups may be lost during a restart.
+- **Open folder** opens the chat in a separate window.
+
 ## Open two saved chats
 
 1. In a trusted local folder, run **Agent Tabs: Open Sidebar** from the Command Palette to open **Agents**.

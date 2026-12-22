@@ -556,7 +556,19 @@ function controls(){
     const open=!t.local&&t.cwd;
     el('lockTitle').textContent=!t.local?'This chat belongs to another workspace':
       st.external?'This chat is active elsewhere':'This chat is read-only';
-    el('lockDetail').textContent=open?'To reply, open '+folder:
+    const available=!!open&&t.provider==='openai';
+    for(const type of ['continueHere','addWorkspace']){
+      const b=el(type);
+      b.hidden=!available;
+      b.disabled=!!st.changing;
+      b.onclick=()=>{
+        if(st.changing)return;
+        st.changing=true;st.note='';controls();
+        tell(type,{id:t.id,cwd:t.cwd});
+      };
+    }
+    action.disabled=!!st.changing;
+    el('lockDetail').textContent=open?folder:
       !t.local?'The original folder is unavailable.':st.external?'Wait for the current turn to finish, then retry.':'Replies require an OpenAI chat.';
     action.textContent=open?'Open folder':'Retry';
     action.title=open?'Open '+folder+' in a new VS Code window':'Refresh this chat';
@@ -1164,7 +1176,9 @@ window.addEventListener('message',e=>{
   }
   if(m.type==='workspaceEnd'){
     st.changing=false;st.note=m.message||'';
-    if(shown)controls();return;
+    if(m.folder&&chats.has(id))Object.assign(chats.get(id),m.folder);
+    if(shown){controls();if(m.folder&&!draft.disabled)draft.focus()}
+    return;
   }
   if(m.type==='review'||m.type==='reviewClosed'){
     if(m.type==='review')st.reviews.push(m);
