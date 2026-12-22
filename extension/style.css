@@ -184,6 +184,7 @@ code{padding:1px 5px;background:color-mix(in srgb,var(--text) 10%,transparent);c
 #remaining{margin-left:auto}
 #reset{color:var(--dim)}
 #composer{position:relative;border:1px solid color-mix(in srgb,var(--text) 13%,transparent);border-radius:21px;background:var(--box);margin:0 8px 15px;padding:7px;flex:none}
+#composer.dropTarget{outline:2px dashed var(--vscode-focusBorder);outline-offset:-3px}
 #composer:focus-within{border-color:color-mix(in srgb,var(--text) 32%,transparent)}
 textarea{width:100%;resize:none;min-height:48px;max-height:35vh;display:block;padding:7px 5px;field-sizing:content;overflow-y:auto;line-height:1.5}
 textarea:focus-visible{outline:0}

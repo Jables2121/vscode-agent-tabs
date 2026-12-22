@@ -56,10 +56,29 @@ function messageTools(box,m,st){
   box.append(tools);
 }
 const composer=el('composer');
+// Claim external file drags before VS Code switches to its editor drop overlay.
+function fileDrag(e){
+  return !draft.disabled&&Array.from(e.dataTransfer?.types||[]).some(t=>
+    /^(files|text\/uri-list|resourceurls|codefiles)$/i.test(t));
+}
+document.ondragenter=e=>{
+  if(fileDrag(e)){e.preventDefault();e.stopPropagation()}
+};
+document.ondragover=e=>{
+  if(fileDrag(e)){e.preventDefault();e.stopPropagation()}
+};
+composer.ondragenter=e=>{
+  if(fileDrag(e))composer.classList.toggle('dropTarget',true);
+};
+composer.ondragleave=e=>{
+  if(!composer.contains(e.relatedTarget))composer.classList.toggle('dropTarget',false);
+};
 composer.ondragover=e=>{
   if(!draft.disabled){e.preventDefault();e.dataTransfer.dropEffect='copy'}
 };
 composer.ondrop=async e=>{
+  composer.classList.toggle('dropTarget',false);
+  e.stopPropagation?.();
   e.preventDefault();
   const id=active,st=item(id),dt=e.dataTransfer;
   if(draft.disabled||st.waiting||st.pasting||st.steering)return;
@@ -82,21 +101,17 @@ composer.ondrop=async e=>{
   if(files.length&&files.every(f=>/^image\/(png|jpeg|webp)$/i.test(f.type)))
     return draft.onpaste({clipboardData:{files},preventDefault(){}});
   // Chromium strips native paths from some Explorer drops.
-  if(files.length&&files.every(f=>f.size>0)&&files.reduce((n,f)=>n+f.size,0)<=128*1024){
+  if(files.length&&files.length<=20&&files.every(f=>f.size>0)&&files.reduce((n,f)=>n+f.size,0)<=20*1024*1024){
     st.pasting=true;controls();
     try{
-      const parts=await Promise.all(files.map(async f=>{
-        const text=await f.text();
-        if(/[\0\uFFFD]/.test(text))throw Error();
-        return f.name+'\n~~~\n'+text+'\n~~~';
-      }));
-      setDraft(id,[st.draft,...parts].filter(Boolean).join('\n\n'));
-      if(active===id)draft.value=st.draft;
-      st.note='File contents inserted into the draft. Review before sending.';
-      return;
-    }catch{}finally{st.pasting=false;if(active===id)controls()}
+      const copies=await Promise.all(files.map(async f=>({name:f.name,data:await f.arrayBuffer()})));
+      st.note='';
+      tell('dropCopies',{id,copies});
+    }catch{st.note='Could not read the dropped document. Use + to select it.'}
+    finally{st.pasting=false;if(active===id)controls()}
+    return;
   }
-  st.note='No usable file path. Use + to select files or folders.';
+  st.note='Use + for folders, empty files or drops over 20 files or 20 MB.';
   if(active===id)controls();
 };
 const elapsed=node('span','elapsed');

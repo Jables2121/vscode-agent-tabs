@@ -823,6 +823,44 @@ function activate(ctx){
     await vscode.workspace.fs.writeFile(uri,Buffer.from(['# '+t.title,...pages].join('\n\n')+'\n'));
     vscode.window.showInformationMessage?.('Exported '+path.basename(uri.fsPath));
   }
+  const copies=new Set();
+  function discardCopy(file){
+    if(!copies.delete(file))return;
+    try{fs.unlinkSync(file);fs.rmdirSync(path.dirname(file))}catch{}
+  }
+  async function dropCopies(id,items){
+    checkLocal();
+    const chat=threads.get(id);
+    if(!allowedFolder(id,chat.cwd)||running.get(id)?.steering)return;
+    if(!Array.isArray(items)||!items.length||items.length>20)throw Error('Drop up to 20 documents.');
+    let total=0;
+    for(const {name,data} of items){
+      if(typeof name!=='string'||!name||/[\\/:*?"<>|\x00-\x1f]|[. ]$/.test(name)||
+        /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name))throw Error('Unsupported document name.');
+      if(!require('node:util').types.isArrayBuffer(data)||!data.byteLength||
+        (total+=data.byteLength)>20*1024*1024)throw Error('Invalid document or drop exceeds 20 MB.');
+    }
+    const detail='VS Code did not provide original paths. Temporary copies will be available until the extension closes. Use + to reference originals instead.\n\n'+items.map(f=>f.name).join('\n');
+    if(await vscode.window.showWarningMessage('Attach copies to '+chat.title+'?',{modal:true,detail},'Attach')!=='Attach')return;
+    checkLocal();
+    const valid=()=>!disposed&&threads.get(id)?.cwd===chat.cwd&&allowedFolder(id,chat.cwd);
+    if(!valid())return;
+    const added=[];
+    try{
+      await fs.promises.mkdir(directory,{recursive:true});
+      for(const {name,data} of items){
+        const dir=await fs.promises.mkdtemp(path.join(directory,'drop-'));
+        const file=path.join(dir,name);
+        copies.add(file);
+        added.push({name,path:file,folder:false,image:/\.(png|jpe?g|webp)$/i.test(name)});
+        await fs.promises.writeFile(file,Buffer.from(data),{flag:'wx',mode:0o600});
+      }
+      if(!valid())throw Error('Chat changed. Drop the documents again.');
+    }catch(error){for(const file of added)discardCopy(file.path);throw error}
+    const entries=attachments.get(id)||new Map();
+    for(const file of added)entries.set(file.path,file);
+    attachments.set(id,entries);post('attachments',{id,files:[...entries.values()]});
+  }
   async function dropFiles(id,uris){
     checkLocal();
     if(!allowedFolder(id,threads.get(id).cwd)||running.get(id)?.steering)return;
@@ -910,6 +948,7 @@ function activate(ctx){
       case 'branch':return createChat(id,m.before,m.text);
       case 'export':return exportChat(id);
       case 'drop':return dropFiles(id,m.uris);
+      case 'dropCopies':return dropCopies(id,m.copies);
       case 'switch':if(peers.has(id))return vscode.commands.executeCommand('workbench.action.switchWindow');return;
       case 'marks':if(Array.isArray(m.keys))return ctx.workspaceState.update('marks.'+id,m.keys.filter(k=>typeof k==='string'));return;
       case 'answer':if(questions.get(m.key)?.id===id)answer(m.key,m.values);return;
@@ -941,7 +980,7 @@ function activate(ctx){
         return openWorkspace(cwd,id);
       }
       case 'attach':return attach(id,m.folder===true);
-      case 'remove':attachments.get(id)?.delete(m.path);break;
+      case 'remove':if(attachments.get(id)?.delete(m.path))discardCopy(m.path);break;
       case 'voice':return dictate(id);
       case 'cancelVoice':if(recording?.id===id)stopVoice();break;
       case 'file':{
@@ -971,6 +1010,7 @@ function activate(ctx){
   }
   function dispose(){
     disposed=true;clearInterval(heartbeat);
+    for(const file of copies)discardCopy(file);
     if(published)void fs.promises.unlink(presence).catch(()=>{});
     clearTimeout(releaseTimer);cancelReviews();stopVoice();const s=connection;connection=undefined;s?.dispose();loaded.clear();running.clear()
   }
