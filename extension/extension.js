@@ -15,55 +15,9 @@ try {
   if($result){[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($result.Text)))}
 } finally {$engine.Dispose()}
 `;
-const {Server,findBinary,list,history,messages}=require('./server');
-// Atomic Fedora systems alias /home to /var/home. Keep project symlinks
-// unresolved here so checkRoots and file links still check both paths.
-const varHome=(()=>{
-  if(process.platform!=='linux')return false;
-  try{return fs.realpathSync.native('/home')==='/var/home'}catch{return false}
-})();
-function localPath(value){
-  if(typeof value!=='string'||!path.isAbsolute(value))return '';
-  // Windows may return a verbatim drive prefix from a canonicalized thread path.
-  if(process.platform==='win32')value=value.replace(/^\\\\\?\\(?=[a-z]:\\)/i,'');
-  const resolved=path.resolve(value);
-  return varHome&&(resolved==='/home'||resolved.startsWith('/home/'))?'/var'+resolved:resolved;
-}
-function sameFolder(a,b){
-  const left=localPath(a),right=localPath(b);
-  return !!left&&!!right&&path.relative(left,right)==='';
-}
-function validUsage(value){
-  return Number.isSafeInteger(value?.used)&&value.used>=0&&Number.isSafeInteger(value.limit)&&value.limit>0;
-}
-// Read only the end of the server-identified local rollout. Never resume a chat for usage.
-async function savedUsage(thread,home=process.env.CODEX_HOME||path.join(require('node:os').homedir(),'.codex')){
-  const file=localPath(thread.path);
-  if(!file||!/^[a-f0-9-]{36}$/i.test(thread.id)||!path.basename(file).endsWith('-'+thread.id+'.jsonl'))return;
-  const root=localPath(path.resolve(home,'sessions'));
-  const inside=(dir,name)=>/^\d{4}\/\d{2}\/\d{2}\/rollout-[^/]+\.jsonl$/.test(path.relative(dir,name).replaceAll('\\','/'));
-  if(!inside(root,file)||/^[\\/]{2}/.test(file))return;
-  let handle;
-  try{
-    const real=await fs.promises.realpath(file);
-    if(!inside(await fs.promises.realpath(root),real)||path.basename(real)!==path.basename(file))return;
-    handle=await fs.promises.open(real,'r');
-    const stat=await handle.stat();
-    if(!stat.isFile())return;
-    const length=Math.min(stat.size,1024*1024),buf=Buffer.alloc(length);
-    const {bytesRead}=await handle.read(buf,0,length,stat.size-length);
-    const lines=buf.toString('utf8',0,bytesRead).split('\n');
-    for(let i=lines.length-1;i>=(length<stat.size?1:0);i--){
-      if(!lines[i].includes('"token_count"'))continue;
-      let event;
-      try{event=JSON.parse(lines[i])}catch{continue}
-      if(event.type!=='event_msg'||event.payload?.type!=='token_count')continue;
-      const info=event.payload.info;
-      const value={used:info?.last_token_usage?.total_tokens,limit:info?.model_context_window,at:Date.parse(event.timestamp)||stat.mtimeMs};
-      if(validUsage(value))return value;
-    }
-  }catch{}finally{await handle?.close().catch(()=>{})}
-}
+const {Registry,Session}=require('./agents/registry');
+const codex=require('./agents/codex/adapter');
+const {localPath,sameFolder,validUsage}=require('./common');
 // Older versions didn't record an owner. Never guess whether those drops are idle.
 const dropPrefix='drop-'+createHash('sha256').update(require('node:os').hostname()).digest('hex').slice(0,12)+'-';
 async function cleanOrphanDrops(directory){
@@ -90,7 +44,10 @@ async function cleanOrphanDrops(directory){
     }catch{} // Locked files or another window cleaning the same folder.
   }
 }
-function activate(ctx){
+function activate(ctx,adapters=[codex]){
+  const registry=new Registry(adapters);
+  const owner=id=>registry.owner(id);
+  const supports=(id,feature)=>!!owner(id).agent.capabilities[feature];
   const usageKey=id=>'context.'+id;
   function reportUsage(id,value){
     post('context',{id,...value});
@@ -179,29 +136,17 @@ function activate(ctx){
     }
     attachments.set(id,entries);post('attachments',{id,files:[...entries.values()]});
   }
-  let models=[],optionsEpoch=0;
-  function usage(snapshot){
-    const week=[snapshot?.primary,snapshot?.secondary].find(w=>w?.windowDurationMins===10080);
-    post('usage',{remaining:Number.isFinite(week?.usedPercent)?Math.max(0,Math.min(100,100-week.usedPercent)):null,
-      reset:week?.resetsAt});
-  }
+  let view,threads=new Map(),loading=0,needsRestore=false;
   function options(s){
-    const epoch=++optionsEpoch;
-    const current=()=>epoch===optionsEpoch&&s===connection;
-    s.call('account/rateLimits/read').then(r=>{
-      if(current())usage(r.rateLimitsByLimitId?.codex??r.rateLimits);
-    }).catch(()=>{if(current())usage(null)});
-    s.call('model/list',{includeHidden:false,limit:100}).then(r=>{
-      if(!current())return;
-      models=r.data.filter(x=>!x.hidden&&x.model).map(x=>({
-        id:x.model,name:x.displayName||x.model,default:x.defaultReasoningEffort,isDefault:x.isDefault,
-        efforts:['low','medium','high','xhigh','ultra'].filter(level=>
-          x.supportedReasoningEfforts?.some(e=>e.reasoningEffort===level))
-      }));
-      post('models',{models});
-    }).catch(()=>{if(current()){models=[];post('models',{models})}});
+    const entry=s.entry,agent=entry.agent.id,epoch=++entry.epoch;
+    const current=()=>epoch===entry.epoch&&s.current;
+    if(entry.agent.capabilities.usage)s.client.limits().catch(()=>null).then(data=>{
+      if(current())post('usage',{...data,agent});
+    });
+    s.client.models().catch(()=>[]).then(models=>{
+      if(current()){entry.models=models;post('models',{agent,models})}
+    });
   }
-  let connection,connecting,view,threads=new Map(),loading=0,needsRestore=false,reconnectTimer;
   let destination,checking=false;
   // Only share a short-lived thread ID between windows. Never write into the project.
   function requestFile(cwd){
@@ -280,61 +225,92 @@ function activate(ctx){
   }
   // Unsubscribing alone can leave the writer lock alive in the app server.
   const writers=new WeakSet();
-  let focused=vscode.window.state?.focused??true,releaseTimer,closing;
+  let focused=vscode.window.state?.focused??true,releaseTimer;
+  function clearLoaded(entry){
+    for(const id of loaded.keys())if(owner(id)===entry)loaded.delete(id);
+  }
   async function closeIdle(s){
-    connection=undefined;loaded.clear();
-    closing=s.close();
-    try{await closing}finally{closing=undefined}
+    const entry=s.entry;
+    entry.connection=undefined;clearLoaded(entry);
+    entry.closing=s.close();
+    try{await entry.closing}finally{entry.closing=undefined}
   }
   function scheduleRelease(){
     clearTimeout(releaseTimer);
-    if((focused&&view&&view.visible!==false)||!writers.has(connection))return;
+    if(focused&&view&&view.visible!==false)return;
     releaseTimer=setTimeout(()=>{
-      const s=connection;
-      if(!writers.has(s)||s.dead||(focused&&view&&view.visible!==false))return;
-      if([...freshChats.values()].some(t=>t.empty))return;
-      if(running.size||moving.size||creating||reviews.size||questions.size||connecting||s.pending?.size){
-        scheduleRelease();
-        return;
+      if(focused&&view&&view.visible!==false)return;
+      for(const entry of registry.all){
+        const s=entry.connection;
+        if(!writers.has(s)||s.dead||[...freshChats.values()].some(t=>t.empty&&owner(t.id)===entry))continue;
+        if([...running.keys(),...moving].some(id=>owner(id)===entry)||entry.creating||entry.connecting||s.pending?.size){
+          scheduleRelease();continue;
+        }
+        closeIdle(s).catch(e=>fail(e));
       }
-      closeIdle(s).catch(e=>fail(e));
     },400);
   }
   async function resume(s,params){
     for(let attempt=0;;attempt++){
       checkLocal();
-      if(s!==connection||s.dead)throw Error('Connection changed. Try again.');
+      if(!s.current||s.dead)throw Error('Connection changed. Try again.');
       try{
-        const result=await s.call('thread/resume',params);
+        const result=await s.resume(params);
         writers.add(s);
         scheduleRelease();
         return result;
       }catch(e){
         if(!/already has an active writer/i.test(e.message))throw e;
-        if(attempt===3)throw Error('Another window or Codex session has this chat open. Finish any active work, switch away from the Agents sidebar there or close that session, then try again.');
+        if(attempt===3)throw Error('Another window or agent session has this chat open. Finish any active work, switch away from the Agents sidebar there or close that session, then try again.');
         await new Promise(resolve=>setTimeout(resolve,300*(attempt+1)));
       }
     }
   }
-  async function ensure(){
-    if(closing)await closing;
+  function disconnect(entry,e){
+    entry.connection=undefined;clearLoaded(entry);
+    const interrupted=[...running.keys()].filter(id=>owner(id)===entry);
+    for(const id of interrupted){cancelReviews(id);running.delete(id)}
+    post('offline',{agent:entry.agent.id,message:entry.agent.name+' · '+e.message});
+    // Re-read only. Never retry a submitted message.
+    if(interrupted.length)entry.reconnectTimer=setTimeout(()=>{
+      if(!disposed&&view?.visible&&!entry.connection&&!entry.connecting)refresh(false).catch(e=>fail(e));
+    },750);
+  }
+  const ensure=id=>connect(owner(id));
+  async function connect(entry){
+    if(entry.closing)await entry.closing;
     checkLocal();
-    if(connecting)return connecting;
-    if(connection&&!connection.dead)return connection;
-    const file=findBinary(vscode.extensions.getExtension('openai.chatgpt')?.extensionPath);
-    const s=new Server(file,folders()[0],(method,p)=>s===connection?event(method,p):undefined,e=>{
-      if(s!==connection)return;
-      const interrupted=running.size>0;
-      cancelReviews();connection=undefined;loaded.clear();running.clear();loading++;
-      post('offline',{message:e.message});
-      // One read-only recovery attempt. Never retry turn/start or turn/steer.
-      if(interrupted)reconnectTimer=setTimeout(()=>{
-        if(!disposed&&view?.visible&&!connection&&!connecting)refresh(false).catch(e=>fail(e));
-      },750);
+    if(entry.connecting)return entry.connecting;
+    if(entry.connection&&!entry.connection.dead)return entry.connection;
+    const s=new Session(entry,vscode,folders()[0],event,disconnect);
+    entry.connection=s;
+    entry.connecting=Promise.resolve().then(()=>s.client.init()).then(()=>{
+      if(!s.current||s.dead)throw Error('Connection changed. Try again.');
+      return s;
     });
-    connection=s;
-    connecting=s.init();
-    try{return await connecting}catch(e){s.dispose();throw e}finally{connecting=null}
+    try{return await entry.connecting}catch(e){
+      if(s.current)entry.connection=undefined;
+      s.dispose();throw e;
+    }finally{entry.connecting=null}
+  }
+  async function listChats(archive,silent=false){
+    const entries=registry.all.filter(e=>!archive||e.agent.capabilities.archive);
+    const lists=await Promise.allSettled(entries.map(async entry=>{
+      const s=await connect(entry);
+      if(!archive&&(!silent||!entry.epoch))options(s);
+      const chats=await s.chats(archive);
+      if(!s.current)throw Error('Connection changed. Try again.');
+      return chats;
+    }));
+    if(lists.length&&lists.every(r=>r.status==='rejected'))throw lists[0].reason;
+    const errors=lists.flatMap((r,i)=>r.status==='rejected'?[entries[i].agent.name+' · '+r.reason.message]:[]);
+    const items=lists.flatMap((r,i)=>{
+      if(r.status==='fulfilled')return r.value;
+      const entry=entries[i];
+      return [...(archive?archived:threads).values()].filter(t=>t.agent===entry.agent.id);
+    }).sort((a,b)=>b.updated-a.updated);
+    const available=entries.filter((_,i)=>lists[i].status==='fulfilled').map(e=>e.agent.id);
+    return {items,available,warning:errors.join(' · ')};
   }
   async function verifiedFolder(id,listed,reported){
     if(!allowedFolder(id,listed)||!allowedFolder(id,reported))return false;
@@ -353,29 +329,39 @@ function activate(ctx){
     return {cwd,roots,inWorkspace:inProject(cwd),local:allowedFolder(t.id,cwd)};
   }
   async function actualFolder(s,t){
-    const {thread}=await s.call('thread/read',{threadId:t.id,includeTurns:false});
+    const thread=await s.read(t.id);
     if(thread?.id!==t.id||!localPath(thread.cwd))throw Error('Could not verify the chat folder. Refresh Agent Tabs.');
     return thread;
   }
+  // A failed initial list is not evidence that saved chats were deleted.
+  // Hold each agent's layout until its first successful list for this view.
+  let pendingAgents=new Set();
+  const pendingChat=id=>typeof id==='string'&&pendingAgents.has(registry.agentId(id));
+  function preservePending(current,saved=[]){
+    const merged=[...current];
+    saved.forEach((id,index)=>{
+      if(pendingChat(id)&&!merged.includes(id))merged.splice(index,0,id);
+    });
+    return merged;
+  }
   async function refresh(restore,silent=false){
     if(restore)needsRestore=true;
-    const count=++loading, s=await ensure();
-    if(!silent)options(s);
-    const found=await list(s);
+    const count=++loading,{items:found,warning,available}=await listChats(false,silent);
     if(count!==loading)return;
     const next=new Map(found.map(t=>[t.id,{...t,listed:t.cwd,...folderInfo(t,savedFolder(t.id)?.cwd||t.cwd)}]));
     for(const [id,t] of freshChats){
       if(t.empty||!next.has(id))next.set(id,t);
       else freshChats.delete(id);
     }
-    if(silent&&!destination&&!needsRestore){
+    const recovered=available.filter(id=>pendingAgents.has(id));
+    if(silent&&!destination&&!needsRestore&&!recovered.length){
       const summary=map=>JSON.stringify([...map.values()].map(t=>[t.id,t.title,t.updated,t.listed,t.model,t.reasoningEffort]));
       if(summary(next)===summary(threads))return;
     }
     const target=destination;
     const chat=target&&next.get(target.id);
     if(chat){
-      const current=await actualFolder(s,chat);
+      const current=await actualFolder(await ensure(chat.id),chat);
       Object.assign(chat,folderInfo(chat,localPath(current.cwd)));
       if(count!==loading)return;
     }
@@ -383,13 +369,19 @@ function activate(ctx){
     threads=next;
     const selectId=chat?.local&&sameFolder(target.cwd,chat.cwd)?chat.id:undefined;
     restore=needsRestore;
-    const delivered=await post('list',{items:[...threads.values()],restore:restore?ctx.workspaceState.get('layout',{}):null,
-      queues:restore?[...threads.keys()].map(id=>[id,queues.get(id)||ctx.workspaceState.get('queue.'+id)]).filter(([,rows])=>rows?.length):[],
+    if(restore){
+      const cached=new Set(found.map(t=>t.agent));
+      pendingAgents=new Set(registry.all.map(e=>e.agent.id).filter(id=>!available.includes(id)&&!cached.has(id)));
+    }
+    const hydrate=restore?[...threads.keys()]:[...threads.keys()].filter(id=>recovered.includes(owner(id).agent.id));
+    const delivered=await post('list',{warning,recovered,agents:registry.all.map(e=>e.agent),items:[...threads.values()],restore:restore||recovered.length?ctx.workspaceState.get('layout',{}):null,
+      queues:hydrate.map(id=>[id,queues.get(id)||ctx.workspaceState.get('queue.'+id)]).filter(([,rows])=>rows?.length),
       prefs:ctx.workspaceState.get('preferences',{group:'category'}),owners:[...peers],
-      drafts:restore?[...threads.keys()].map(id=>[id,ctx.workspaceState.get('draft.'+id)]).filter(([,text])=>text):[],
+      drafts:hydrate.map(id=>[id,ctx.workspaceState.get('draft.'+id)]).filter(([,text])=>text),
       running:[...running.keys()],turns:[...running].map(([id,t])=>[id,t.accepted?t.turnId:null,t.queueKey,t.steering]),
       selectId,missing:!!target&&!selectId,version:require('./package.json').version});
     if(delivered!==false&&view&&count===loading){
+      for(const id of recovered)pendingAgents.delete(id);
       needsRestore=false;
       if(destination===target)destination=undefined;
     }
@@ -433,19 +425,19 @@ function activate(ctx){
     }
   }
   function validateResume(res,id,cwd,roots){
-    if(res.thread?.id!==id||res.modelProvider!=='openai'||!sameFolder(cwd,res.cwd))
-      throw Error('Codex did not confirm the selected chat, provider and folder. Refresh Agent Tabs.');
-    if(!['readOnly','workspaceWrite'].includes(res.sandbox?.type))
-      throw Error('Unsupported sandbox. Check your Codex permissions.');
-    if(roots&&(!Array.isArray(res.runtimeWorkspaceRoots)||roots.length!==res.runtimeWorkspaceRoots.length||
-      !roots.every(dir=>res.runtimeWorkspaceRoots.some(r=>sameFolder(dir,r)))))
-      throw Error('Codex did not confirm all selected folders. Refresh Agent Tabs and check the workspace.');
+    if(res.id!==id||!res.writable||!sameFolder(cwd,res.cwd))
+      throw Error('The agent did not confirm the selected chat, provider and folder. Refresh Agent Tabs.');
+    if(!['read','workspace'].includes(res.access))
+      throw Error('Unsupported sandbox. Check your agent permissions.');
+    if(roots&&(!Array.isArray(res.roots)||roots.length!==res.roots.length||
+      !roots.every(dir=>res.roots.some(r=>sameFolder(dir,r)))))
+      throw Error('The agent did not confirm all selected folders. Refresh Agent Tabs and check the workspace.');
   }
   async function releaseWorkspace(s,id,status){
-    if(connection!==s||s.dead)throw Error('Connection changed. Try again.');
+    if(!s.current||s.dead)throw Error('Connection changed. Try again.');
     if(!loaded.has(id)&&status!=='idle')return false;
     // A loaded thread can keep the old cwd even after unsubscribe acknowledges.
-    if(running.size||moving.size>1)throw Error('Wait for other Agent Tabs tasks to finish before switching folders.');
+    if([...running.keys()].some(k=>owner(k)===s.entry)||moving.size>1)throw Error('Wait for other Agent Tabs tasks to finish before switching folders.');
     await closeIdle(s);
     return true;
   }
@@ -474,7 +466,7 @@ function activate(ctx){
         await fs.promises.mkdir(path.dirname(file),{recursive:true});
         await fs.promises.writeFile(file,JSON.stringify({id,expires:Date.now()+120000}));
         pendingAddition=file;
-        if(running.size||recording||creating||moving.size>1||[...freshChats.values()].some(t=>t.empty))
+        if(running.size||recording||creating()||moving.size>1||[...freshChats.values()].some(t=>t.empty))
           throw Error('Finish active work and send any new chat’s first message before adding a folder. You can also use Continue here.');
       }
       checkLocal();
@@ -501,10 +493,10 @@ function activate(ctx){
   async function applyChatFolder(id,expected,add,proceed=false){
     checkLocal();
     const t=threads.get(id),cwd=localPath(t.cwd);
-    if(!cwd||/^[\\/]{2}/.test(cwd)||!sameFolder(cwd,expected)||running.has(id)||t.provider!=='openai')
+    if(!cwd||/^[\\/]{2}/.test(cwd)||!sameFolder(cwd,expected)||running.has(id)||!t.writable)
       throw Error('Check the chat and its folder, then refresh Agent Tabs.');
-    const current=await actualFolder(await ensure(),t);
-    if(!sameFolder(cwd,current.cwd)||current.modelProvider!=='openai')
+    const current=await actualFolder(await ensure(id),t);
+    if(!sameFolder(cwd,current.cwd)||!current.writable)
       throw Error('The chat folder or provider changed. Refresh Agent Tabs.');
     const info=folderInfo(t,cwd);
     if(!add&&info.roots.length>1)throw Error('This chat uses multiple folders. Add them to the workspace first.');
@@ -537,7 +529,7 @@ function activate(ctx){
     let result,message='';
     try{
       checkLocal();
-      if(running.has(id)||recording?.id===id||t.provider!=='openai')throw Error('Choose an idle OpenAI chat first.');
+      if(!supports(id,'workspace')||running.has(id)||recording?.id===id||!t.writable)throw Error('Choose an idle chat that supports workspace changes.');
       const original=savedFolder(id)?.original||localPath(t.listed)||t.cwd;
       const selected=await chooseWorkspace(t,original);
       if(!selected)return;
@@ -546,29 +538,29 @@ function activate(ctx){
       checkLocal();
       if(!cwd||/^[\\/]{2}/.test(cwd)||!(await fs.promises.stat(cwd).catch(()=>null))?.isDirectory())
         throw Error('This folder is unavailable. Choose an existing local folder.');
-      let s=await ensure();
+      let s=await ensure(id);
       const current=await actualFolder(s,t);
-      if(current.status?.type==='active')throw Error('Wait for the current turn to finish first.');
+      if(current.state==='active')throw Error('Wait for the current turn to finish first.');
       const external=!inProject(cwd)&&roots.length===1?cwd:undefined;
       if(external&&!sameFolder(cwd,await fs.promises.realpath(cwd)))
         throw Error('Select the actual folder instead of a junction or symbolic link.');
       const detail=['Current folder',label(localPath(current.cwd)),'','New working folder',label(cwd),
         ...(roots.length>1?['','Additional folders',...roots.slice(1).map(label)]:[]),'',
         ...(external?['This folder is outside the open workspace. Allow this chat to work there in this window until reload?','']:[]),
-        'This updates the saved Codex chat. Future commands and edits can use the selected folders.'].join('\n');
+        'This updates the saved chat. Future commands and edits can use the selected folders.'].join('\n');
       if(await vscode.window.showWarningMessage('Change workspace for “'+t.title+'”?',{modal:true,detail},'Change workspace')!=='Change workspace')return;
       const latest=await actualFolder(s,t);
-      if(!sameFolder(latest.cwd,current.cwd)||latest.modelProvider!=='openai'||!threads.has(id))throw Error('Chat changed. Refresh and try again.');
-      if(latest.status?.type==='active'||(await history(s,id,1)).active)throw Error('Wait for the current turn to finish first.');
+      if(!sameFolder(latest.cwd,current.cwd)||!latest.writable||!threads.has(id))throw Error('Chat changed. Refresh and try again.');
+      if(latest.state==='active'||(await s.history(id,1)).active)throw Error('Wait for the current turn to finish first.');
       await checkRoots(roots,external);
-      if(await releaseWorkspace(s,id,latest.status?.type)){
-        s=await ensure();
+      if(await releaseWorkspace(s,id,latest.state)){
+        s=await ensure(id);
         const fresh=await actualFolder(s,t);
-        if(!sameFolder(fresh.cwd,current.cwd)||fresh.modelProvider!=='openai'||fresh.status?.type==='active')
+        if(!sameFolder(fresh.cwd,current.cwd)||!fresh.writable||fresh.state==='active')
           throw Error('Chat changed while reconnecting. Refresh and try again.');
       }
       await checkRoots(roots,external);
-      const res=await resume(s,{threadId:id,cwd,runtimeWorkspaceRoots:roots,excludeTurns:true});
+      const res=await resume(s,{threadId:id,cwd,roots});
       validateResume(res,id,cwd,roots);
       await checkRoots(roots,external);
       await ctx.globalState.update(folderKey(id),{original,cwd,roots});
@@ -583,10 +575,10 @@ function activate(ctx){
   async function loadArchive(){
     const epoch=++archiveEpoch;
     try{
-      const items=await list(await ensure(),true);
+      const {items,warning}=await listChats(true);
       if(epoch!==archiveEpoch)return;
       archived=new Map(items.map(t=>[t.id,t]));
-      post('archiveList',{items});
+      post('archiveList',{items,message:warning});
     }catch(e){
       if(epoch===archiveEpoch)post('archiveList',{items:[],message:e.message});
     }
@@ -600,20 +592,21 @@ function activate(ctx){
       const t=(restore?archived:threads).get(id);
       if(!t)throw Error('Chat list changed. Refresh and try again.');
       if(running.has(id)||recording?.id===id)throw Error('Finish the current turn or dictation first.');
-      const detail=restore?'Return this conversation to your active Codex chats.':
-        'This closes its tab and removes its pin here. You can restore the conversation from Archived. Codex may also archive its subagent chats.';
+      if(!supports(id,'archive'))throw Error('Archiving is unavailable for this agent.');
+      const detail=restore?'Return this conversation to your active chats.':
+        'This closes its tab and removes its pin here. You can restore the conversation from Archived.'+(owner(id).agent.archiveWarning||'');
       const answer=await vscode.window.showWarningMessage(action+' “'+t.title+'”?',
         {modal:true,detail:t.cwd+'\n\n'+detail},action);
       if(answer!==action)return;
-      const s=await ensure();
+      const s=await ensure(id);
       if(!restore){
-        const {thread}=await s.call('thread/read',{threadId:id,includeTurns:false});
+        const thread=await s.read(id);
         if(thread?.id!==id||!sameFolder(thread.cwd,t.cwd))throw Error('Chat changed. Refresh and try again.');
-        if(thread.status?.type==='active'||(await history(s,id,1)).active)
+        if(thread.state==='active'||(await s.history(id,1)).active)
           throw Error('This chat is active. Wait for the turn to finish before archiving.');
       }
       checkLocal();
-      await s.call(restore?'thread/unarchive':'thread/archive',{threadId:id});
+      await s.archive(id,restore);
       loaded.delete(id);limits.delete(id);freshChats.delete(id);
       if(restore)archived.delete(id);
       else threads.delete(id);
@@ -626,24 +619,24 @@ function activate(ctx){
     if(!threads.has(id))return;
     const task=running.get(id);
     if(task){
-      const data=await history(await ensure(),id,limits.get(id)||20);
+      const data=await (await ensure(id)).history(id,limits.get(id)||20);
       if(running.get(id)===task)post('snapshot',{id,...data,marks:ctx.workspaceState.get('marks.'+id,[])});
       return;
     }
     const cached=ctx.globalState.get(usageKey(id));
-    if(validUsage(cached))post('context',{id,...cached});
+    if(supports(id,'context')&&validUsage(cached))post('context',{id,...cached});
     if(freshChats.get(id)?.empty)return post('history',{id,messages:[],more:false,active:false});
     const n=Math.min(300,(limits.get(id)||20)+(more?30:0));limits.set(id,n);
-    const s=await ensure(),t=threads.get(id);
+    const s=await ensure(id),t=threads.get(id);
     if(!t)return;
-    const [data,current]=await Promise.all([history(s,id,n),actualFolder(s,t)]);
-    if(connection!==s)return;
+    const [data,current]=await Promise.all([s.history(id,n),actualFolder(s,t)]);
+    if(!s.current)return;
     if(!running.has(id)&&threads.get(id)===t){
-      if(!more&&(!cached||current.updatedAt*1000>cached.at)){
-        void savedUsage(current).then(value=>{
+      if(s.entry.agent.capabilities.context&&!more&&(!cached||current.updatedAt*1000>cached.at)){
+        void Promise.resolve().then(()=>s.entry.adapter.savedUsage?.({...current,id:s.raw(id)})).then(value=>{
           const latest=ctx.globalState.get(usageKey(id));
-          if(value&&!running.has(id)&&threads.has(id)&&(!latest||value.at>latest.at))reportUsage(id,value);
-        });
+          if(s.current&&validUsage(value)&&!running.has(id)&&threads.has(id)&&(!latest||value.at>latest.at))reportUsage(id,value);
+        }).catch(()=>{}); // Optional usage data must never block opening a chat.
       }
       const folder=folderInfo(t,localPath(current.cwd));
       folder.model=current.model||t.model;
@@ -652,20 +645,18 @@ function activate(ctx){
       post('history',{id,...data,folder,marks:ctx.workspaceState.get('marks.'+id,[]),more:data.more&&n<300});
     }else if(!running.has(id)&&threads.has(id))return read(id,more);
   }
-  function event(method,p){
-    if(method==='account/rateLimits/updated'){
-      if(!p.rateLimits?.limitId||p.rateLimits.limitId==='codex')usage(p.rateLimits);
-      return;
-    }
+  function event(entry,method,p){
+    if(method==='usage'&&entry.agent.capabilities.usage)return post('usage',{...p,agent:entry.agent.id});
     const id=p.threadId;
-    if(method==='thread/tokenUsage/updated'){
-      const used=p.tokenUsage?.last?.totalTokens,limit=p.tokenUsage?.modelContextWindow;
+    if(!id)return;
+    if(method==='context'&&entry.agent.capabilities.context){
+      const {used,limit}=p;
       if(threads.has(id)&&validUsage({used,limit}))reportUsage(id,{used,limit,at:Date.now()});
       return;
     }
     const task=running.get(id);
     if(!task)return;
-    if(method==='item/tool/requestUserInput'){
+    if(method==='question'){
       if(!view||!vscode.workspace.isTrusted||!p.questions?.length||(task.turnId&&task.turnId!==p.turnId))return {};
       const key=randomBytes(16).toString('hex');
       return new Promise(resolve=>{
@@ -674,12 +665,13 @@ function activate(ctx){
         Promise.resolve(post('question',{id,key,items:p.questions})).then(ok=>{if(ok===false)answer(key)},()=>answer(key));
       });
     }
-    if(method==='item/commandExecution/requestApproval'||method==='item/fileChange/requestApproval'){
+    if(method==='approval'){
+      if(!entry.agent.capabilities.approvals)return false;
       if(task.turnId&&task.turnId!==p.turnId)return false;
-      const t=threads.get(id),command=method.startsWith('item/command');
+      const t=threads.get(id),command=p.isCommand;
       if(!t||!allowedFolder(id,t.cwd)||!vscode.workspace.isTrusted)return false;
       const action=command?p.command||p.networkApprovalContext?.host:p.grantRoot||task.changes?.get(p.itemId);
-      if(!action){post('notice',{id,text:'Missing approval details. Request declined. Review in Codex.'});return false}
+      if(!action){post('notice',{id,text:'Missing approval details. Request declined. Review in the agent.'});return false}
       if(!view)return false;
       const key=randomBytes(16).toString('hex');
       return new Promise(resolve=>{
@@ -690,36 +682,22 @@ function activate(ctx){
       });
     }
     if(task.turnId&&p.turnId&&task.turnId!==p.turnId)return;
-    if(method==='turn/started'){task.turnId=p.turn.id;task.accept?.();post('activity',{id,text:'Thinking'})}
-    if(method==='item/agentMessage/delta'||method==='item/plan/delta')post('delta',{id,item:p.itemId,text:p.delta});
-    if(method==='item/commandExecution/outputDelta')post('output',{id,item:p.itemId,text:p.delta});
-    if(method==='item/started'){
-      if(p.item?.type==='commandExecution')post('output',{id,item:p.item.id,command:p.item.command});
-      if(p.item?.type==='fileChange'){
-        task.changes??=new Map();
-        task.changes.set(p.item.id,p.item.changes?.map(c=>c.path).join('\n'));
-      }
-      const label={commandExecution:'Running a command…',fileChange:'Editing files…',webSearch:'Searching…',reasoning:'Thinking',mcpToolCall:'Using a tool…'}[p.item?.type];
-      if(label)post('activity',{id,text:label});
+    if(method==='started'){task.turnId=p.turnId;task.accept?.();post('activity',{id,text:'Thinking'})}
+    if(method==='changes'){
+      task.changes??=new Map();
+      task.changes.set(p.item,p.paths?.join('\n'));
     }
-    if(method==='item/completed'){
-      const item=p.item;
-      if(item?.type==='commandExecution'){
-        task.completed??=new Set();
-        if(item.id&&task.completed.has(item.id))return;
-        task.completed.add(item.id);
-        post('command',{id,item:item.id,command:item.command,output:item.aggregatedOutput?.slice(-32000),exit:item.exitCode,failed:item.status==='failed'||(typeof item.exitCode==='number'&&item.exitCode!==0)});
-      }else if(['fileChange','webSearch','mcpToolCall','agentMessage'].includes(item?.type)){
-        if(item.questions?.length)post('suggestions',{id,item:item.id,text:item.text,items:item.questions});
-        post('activity',{id,text:item.phase==='final_answer'?'':'Thinking'});
-      }
+    if(method==='command'){
+      task.completed??=new Set();
+      if(p.item&&task.completed.has(p.item))return;
+      task.completed.add(p.item);
     }
-    if(method==='local/declined')post('notice',{id,text:'An additional permission or unsupported request was declined. Use the official Codex view for approvals.'});
-    if(method==='turn/completed'&&(!task.turnId||task.turnId===p.turn.id)){
+    if(['activity','output','delta','command','suggestions','notice'].includes(method))post(method,{...p,id});
+    if(method==='completed'&&(!task.turnId||task.turnId===p.turnId)){
       cancelReviews(id);
       running.delete(id);
-      notify(id,p.turn.error?'Reply failed':'Turn '+p.turn.status);
-      post('done',{id,status:p.turn.status,error:p.turn.error?.message});
+      notify(id,p.error?'Reply failed':'Turn '+p.status);
+      post('done',{id,status:p.status,error:p.error});
       read(id).catch(e=>fail(e,id));refresh(false).catch(e=>fail(e));
     }
   }
@@ -730,10 +708,8 @@ function activate(ctx){
       const stat=await fs.promises.stat(file.path);
       if(!(file.folder?stat.isDirectory():stat.isFile()))throw Error('Attachment type changed. Select it again.');
     }
-    const refs=files.filter(x=>!x.image).map(x=>JSON.stringify(x.path));
-    const prompt=refs.length?text+'\n\nReferenced files and folders:\n'+refs.join('\n'):text;
-    const input=prompt.trim()?[{type:'text',text:prompt,text_elements:[]}]:[];
-    for(const file of files)if(file.image)input.push({type:'localImage',path:file.path});
+    if(files.length&&!supports(id,'attachments'))throw Error('This agent cannot accept attachments.');
+    if((files.some(f=>f.image)||images?.length)&&!supports(id,'images'))throw Error('This agent cannot accept images.');
     if(!Array.isArray(images))throw Error('Invalid pasted images.');
     let bytes=0;
     for(const url of images){
@@ -741,32 +717,33 @@ function activate(ctx){
         throw Error('Invalid pasted image. Please paste it again.');
       bytes+=Buffer.byteLength(url.slice(url.indexOf(',')+1),'base64');
       if(bytes>20*1024*1024)throw Error('Pasted images exceed 20 MB.');
-      input.push({type:'image',url});
+
     }
-    return {input,files};
+    return {input:{text,images,files},files};
   }
   function consumeFiles(id,files){
     for(const file of files)attachments.get(id)?.delete(file.path);
     post('attachments',{id,files:[...(attachments.get(id)?.values()||[])]});
   }
   async function steer({id,turnId,text,paths=[],images=[],queueKey}){
-    const task=running.get(id),s=connection;
+    const task=running.get(id),s=task&&owner(id).connection;
     if(task?.steering)return;
     if(task)task.steering=queueKey||true;
     try{
       const verify=()=>{
         checkLocal();
-        if(!task?.accepted||!turnId||task.turnId!==turnId||running.get(id)!==task||!s||s.dead||connection!==s)
+        if(!task?.accepted||!turnId||task.turnId!==turnId||running.get(id)!==task||!s||s.dead||!s.current)
           throw Error('The turn ended or changed. Your follow-up is still queued.');
         const t=threads.get(id);
-        if(!t||t.provider!=='openai'||!allowedFolder(id,t.cwd)||!sameFolder(task.cwd,t.cwd))
+        if(!t||!t.writable||!allowedFolder(id,t.cwd)||!sameFolder(task.cwd,t.cwd))
           throw Error('The chat folder or provider changed. Refresh Agent Tabs.');
       };
       verify();
       const {input,files}=await prepareInput(id,text,paths,images);
-      if(!input.length)throw Error('Enter a follow-up first.');
+      if(!supports(id,'steer'))throw Error('This agent cannot steer an active turn.');
+      if(!text.trim()&&!files.length&&!images.length)throw Error('Enter a follow-up first.');
       verify();
-      const reply=await s.call('turn/steer',{threadId:id,expectedTurnId:turnId,input});
+      const reply=await s.steer(id,turnId,input);
       if(reply.turnId!==turnId)throw Error('Unexpected turn response. Check history before retrying.');
       acceptedInput(id,queueKey,text);
       post('steered',{id,turnId,text,files});
@@ -785,12 +762,12 @@ function activate(ctx){
     try{
       checkLocal();
       if(!allowedFolder(id,t.cwd))throw Error('Open the original folder to reply. This tab is available for reading.');
-      const s=await ensure();
-      const overrides={};
+      const s=await ensure(id);
+      const overrides={},models=s.entry.models;
       if(reviewer){
         if(!['user','auto_review'].includes(reviewer))throw Error('Unsupported approval mode.');
-        overrides.approvalsReviewer=reviewer;
-        overrides.approvalPolicy='on-request';
+        if(!supports(id,'approvals'))throw Error('Unsupported approval mode.');
+        overrides.reviewer=reviewer;
       }
       const {input,files}=await prepareInput(id,text,paths,images);
       if(model||effort){
@@ -799,27 +776,28 @@ function activate(ctx){
         overrides.model=model;
         if(effort)overrides.effort=effort;
       }
-      const account=await s.call('account/read',{refreshToken:false});
-      if(account.account?.type!=='chatgpt'||t.provider!=='openai')throw Error('Replies require a ChatGPT sign-in and the OpenAI provider. Check the official Codex view. No message was sent.');
+      await s.client.authorize();
+      if(!t.writable)throw Error('This chat is read-only.');
       const empty=freshChats.get(id)?.empty;
-      const state=empty?{thread:{id,cwd:t.cwd,modelProvider:t.provider}}:await s.call('thread/read',{threadId:id,includeTurns:false});
-      if(state.thread?.status?.type==='active'||(!empty&&(await history(s,id,1)).active))throw Error('This chat appears busy. Finish the current turn in Codex first.');
-      if(state.thread?.id!==id)throw Error('Codex returned a different chat. Refresh Agent Tabs first.');
-      const cwd=localPath(state.thread.cwd);
-      if(!await verifiedFolder(id,t.cwd,cwd))throw Error('The chat folder changed. Refresh Agent Tabs first.\nListed folder: '+t.cwd+'\nCodex folder: '+(cwd||'Unavailable'));
-      if(state.thread.modelProvider!=='openai')throw Error('Codex did not confirm the OpenAI provider. Refresh Agent Tabs first.');
+      const state=empty?t:await s.read(id);
+      if(state?.state==='active'||(!empty&&(await s.history(id,1)).active))throw Error('This chat appears busy. Finish the current turn in the agent first.');
+      if(state?.id!==id)throw Error('The agent returned a different chat. Refresh Agent Tabs first.');
+      const cwd=localPath(state.cwd);
+      if(!await verifiedFolder(id,t.cwd,cwd))throw Error('The chat folder changed. Refresh Agent Tabs first.\nListed folder: '+t.cwd+'\nReported folder: '+(cwd||'Unavailable'));
+      if(!state.writable)throw Error(state.readOnlyReason||'The agent did not confirm write access. Refresh Agent Tabs first.');
       if(!sameFolder(loaded.get(id)?.cwd,cwd)){
         stage='Resuming chat';
-        const res=await resume(s,{threadId:id,cwd,excludeTurns:true});
+        const res=await resume(s,{threadId:id,cwd});
         validateResume(res,id,cwd,savedFolder(id)&&t.roots);
-        const roots=res.runtimeWorkspaceRoots?.length?res.runtimeWorkspaceRoots:[cwd];
+        const roots=res.roots?.length?res.roots:[cwd];
         await checkRoots(roots,confirmed.get(id));
         loaded.set(id,{cwd,roots,model:res.model});
       }
       if(mode==='plan'||mode==='default'){
         const selected=model||loaded.get(id)?.model||t.model||models.find(x=>x.isDefault)?.id||models[0]?.id;
         if(!selected)throw Error('Choose a model to switch modes.');
-        overrides.collaborationMode={mode,settings:{model:selected,reasoning_effort:effort||null,developer_instructions:null}};
+        if(!supports(id,'plan'))throw Error('Plan mode unavailable.');
+        Object.assign(overrides,{mode,selected});
       }
       checkLocal();
       if(!allowedFolder(id,cwd))throw Error('The workspace changed. Refresh Agent Tabs.');
@@ -836,8 +814,9 @@ function activate(ctx){
         post('sent',{id,text,files,turnId:task.turnId});
         consumeFiles(id,files);
       };
-      const reply=await s.call('turn/start',{threadId:id,cwd,...overrides,input});
-      task.turnId=reply.turn.id;
+      const reply=await s.start(id,cwd,overrides,input);
+      if(!reply.turnId||(task.turnId&&task.turnId!==reply.turnId))throw Error('Unexpected turn response. Check history before retrying.');
+      task.turnId=reply.turnId;
       if(running.get(id)===task)task.accept?.();
     }catch(e){
       if(task.accepted||running.get(id)!==task)return;
@@ -845,7 +824,7 @@ function activate(ctx){
       post('rejected',{id,text,message:stage+' failed · '+e.message});if(!freshChats.has(id))loaded.delete(id);
     }
   }
-  let creating=false;
+  const creating=()=>registry.all.some(e=>e.creating);
   let visibleChat,disposed=false,updating=false;
   const peers=new Map(),session=randomBytes(12).toString('hex');
   const directory=ctx.globalStorageUri.fsPath;
@@ -906,13 +885,13 @@ function activate(ctx){
       defaultUri:vscode.Uri.file(path.join(folders()[0],filename+'.md'))});
     if(!uri)return;
     if(uri.scheme!=='file'||!uri.fsPath.toLowerCase().endsWith('.md'))throw Error('Choose a local Markdown file.');
-    const s=await ensure(),pages=[],seen=new Set();
+    const s=await ensure(id),pages=[],seen=new Set();
     let cursor;
     do{
-      const page=await s.call('thread/turns/list',{threadId:id,limit:20,sortDirection:'desc',itemsView:'full',cursor});
+      const page=await s.exportPage(id,cursor);
       const lines=[];
-      for(const row of messages(page.data.slice().reverse())){
-        if(!['You','Codex'].includes(row.who))continue;
+      for(const row of page.rows){
+        if(!['You',s.entry.agent.name].includes(row.who))continue;
         lines.push('## '+row.who,row.text,...(row.questions||[]).map(q=>q.title));
         if(row.images?.length)lines.push('_'+row.images.length+' image attachment(s) omitted._');
       }
@@ -981,13 +960,16 @@ function activate(ctx){
     for(const file of added)entries.set(file.path,file);
     attachments.set(id,entries);post('attachments',{id,files:[...entries.values()]});
   }
-  async function createChat(source,beforeTurnId,draft){
-    if(creating)return;
-    creating=true;
+  async function createChat(source,beforeTurnId,draft,agentId){
+    const entry=source?owner(source):registry.get(agentId??registry.all[0].agent.id);
+    const {agent}=entry;
+    if(source&&!agent.capabilities.fork)throw Error('This agent cannot fork chats.');
+    if(entry.creating)return;
+    entry.creating=true;
     try{
-      const s=await ensure(),origin=threads.get(source);
-      if(source&&(!origin||running.has(source)||moving.has(source)||origin.provider!=='openai'||freshChats.get(source)?.empty))
-        throw Error('Choose an idle, saved Codex chat to fork.');
+      const s=await connect(entry),origin=threads.get(source);
+      if(source&&(!origin||running.has(source)||moving.has(source)||!origin.writable||freshChats.get(source)?.empty))
+        throw Error('Choose an idle, saved chat to fork.');
       let cwd=origin?.cwd||folders()[0];
       if(!source&&folders().length>1){
         cwd=(await vscode.window.showQuickPick(folders().map(dir=>({label:label(dir),dir})),{placeHolder:'New chat working folder'}))?.dir;
@@ -995,27 +977,27 @@ function activate(ctx){
       }
       const roots=origin?.roots||[cwd];
       await checkRoots(roots);
-      if((await s.call('account/read',{refreshToken:false})).account?.type!=='chatgpt')throw Error('Sign in with ChatGPT first.');
+      await s.client.authorize();
       if(source){
         const current=await actualFolder(s,origin);
-        if(!sameFolder(current.cwd,cwd)||current.status?.type==='active')throw Error('Refresh the chat and wait for it to finish first.');
+        if(!sameFolder(current.cwd,cwd)||current.state==='active')throw Error('Refresh the chat and wait for it to finish first.');
       }
-      const args={cwd,runtimeWorkspaceRoots:roots,modelProvider:'openai',approvalPolicy:'on-request'};
+      const args={cwd,roots};
       if(beforeTurnId){
         if(!source||typeof beforeTurnId!=='string'||typeof draft!=='string')throw Error('Invalid branch point.');
         args.beforeTurnId=beforeTurnId;
       }
-      const res=source?await s.call('thread/fork',{...args,threadId:source,excludeTurns:true,deferGoalContinuation:true}):await s.call('thread/start',args);
-      const id=res.thread?.id;
-      if(!id||id===source)throw Error('Codex did not return a new chat.');
+      const res=await s.create(args,source);
+      const id=res.id;
+      if(!id||id===source)throw Error('The agent did not return a new chat.');
       validateResume(res,id,cwd,roots);
-      const t={id,title:source?'Fork · '+origin.title:'New chat',provider:'openai',model:res.model,
-        reasoningEffort:res.reasoningEffort??res.thread.reasoningEffort,cwd,listed:cwd,roots,inWorkspace:true,local:true,empty:!source,updated:Date.now()/1000};
+      const t={id,agent:agent.id,writable:true,title:source?'Fork · '+origin.title:'New chat',model:res.model,
+        reasoningEffort:res.reasoningEffort,cwd,listed:cwd,roots,inWorkspace:true,local:true,empty:!source,updated:Date.now()/1000};
       loaded.set(id,{cwd,roots,model:res.model});freshChats.set(id,t);threads.set(id,t);
       writers.add(s);
       scheduleRelease();
       post('created',{chat:t,draft:beforeTurnId?draft:undefined});
-    }finally{creating=false}
+    }finally{entry.creating=false}
   }
   async function handle(m){
     const id=m.id;
@@ -1027,13 +1009,13 @@ function activate(ctx){
     }
     if(m.type==='ready'||m.type==='refresh')return refresh(m.type==='ready');
     if(m.type==='poll'){
-      if(view?.visible&&!moving.size&&!creating&&!connecting&&!running.size)await refresh(false,true);
+      if(view?.visible&&!moving.size&&!creating()&&!registry.all.some(e=>e.connecting)&&!running.size)await refresh(false,true);
       return;
     }
-    if(m.type==='new'||m.type==='fork')return createChat(m.type==='fork'?id:undefined).catch(e=>fail(e));
+    if(m.type==='new'||m.type==='fork')return createChat(m.type==='fork'?id:undefined,undefined,undefined,m.agent).catch(e=>fail(e));
     if(m.type==='preferences'){
       const {model,effort,reviewer,group,refresh,protect,notify}=m.prefs;
-      return ctx.workspaceState.update('preferences',{model,effort,reviewer,group,refresh,protect,notify});
+      return ctx.workspaceState.update('preferences',{model,effort,reviewer,byAgent:m.prefs.byAgent,agent:m.prefs.agent,group,refresh,protect,notify});
     }
     if(m.type==='archives')return loadArchive();
     if(m.type==='queue'&&threads.has(id)&&Array.isArray(m.rows))return saveQueue(id,m.rows);
@@ -1044,15 +1026,19 @@ function activate(ctx){
     }
     if(m.type==='archive'||m.type==='restore')return moveChat(id,m.type==='restore');
     if(m.type==='layout'){
-      const valid=a=>Array.isArray(a)?[...new Set(a.filter(x=>threads.has(x)))]:[];
-      return ctx.workspaceState.update('layout',{tabs:valid(m.tabs),pins:valid(m.pins),active:threads.has(m.active)?m.active:null,
-          autoReview:valid(m.autoReview),manualReview:valid(m.manualReview),
+      const saved=ctx.workspaceState.get('layout',{});
+      const valid=key=>preservePending(Array.isArray(m[key])?[...new Set(m[key].filter(x=>threads.has(x)))]:[],saved[key]);
+      const active=threads.has(m.active)?m.active:pendingChat(saved.active)?saved.active:null;
+      return ctx.workspaceState.update('layout',{tabs:valid('tabs'),pins:valid('pins'),active,
+          autoReview:valid('autoReview'),manualReview:valid('manualReview'),
           collapsed:Array.isArray(m.collapsed)?m.collapsed.filter(k=>typeof k==='string'):[],
-          sort:['title','recent'].includes(m.sort)?m.sort:'groups'});
+          sort:['title','recent','agent'].includes(m.sort)?m.sort:'groups'});
     }
     if(m.type==='steer'&&typeof m.text==='string')return steer(m);
     if(m.type==='send'&&typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths,m.images,m.mode,m.queueKey);
     if(!threads.has(id))return;
+    if(['rename','export'].includes(m.type)&&!supports(id,m.type))throw Error('This agent does not support '+m.type+'.');
+    if(['attach','drop','dropCopies'].includes(m.type)&&!supports(id,'attachments'))throw Error('Attachments unavailable for this agent.');
     switch(m.type){
       case 'diff':return showDiff(m.file);
       case 'branch':return createChat(id,m.before,m.text);
@@ -1071,11 +1057,11 @@ function activate(ctx){
       case 'rename':{
         checkLocal();
         const t=threads.get(id);
-        const name=(await vscode.window.showInputBox({title:'Rename Codex chat',value:t.title,
-          prompt:'This changes the title in Codex as well as Agent Tabs.'}))?.trim();
+        const name=(await vscode.window.showInputBox({title:'Rename chat',value:t.title,
+          prompt:'This changes the title in the agent as well as Agent Tabs.'}))?.trim();
         if(!name||name===t.title||!threads.has(id)||moving.has(id))return;
-        const s=await ensure();
-        await s.call('thread/name/set',{threadId:id,name});
+        const s=await ensure(id);
+        await s.rename(id,name);
         return refresh(false);
       }
       case 'read':return read(id,m.more);
@@ -1123,22 +1109,25 @@ function activate(ctx){
       case 'stop':{
         cancelReviews(id);
         const turnId=running.get(id)?.turnId;
-        if(turnId)return (await ensure()).call('turn/interrupt',{threadId:id,turnId});
+        if(turnId)return (await ensure(id)).interrupt(id,turnId);
         throw Error('The turn has not started yet. Try Stop again when it starts.');
       }
       case 'official':{
-        if(!/^[0-9a-z_-]+$/i.test(id)||running.has(id))return;
-        const uri=vscode.Uri.from({scheme:vscode.env.uriScheme,authority:'openai.chatgpt',path:'/local/'+id});
-        if(!await vscode.env.openExternal(uri))throw Error('Open this thread by name in the official Codex view.');
+        if(!running.has(id)&&owner(id).agent.canOpen)return owner(id).adapter.open(vscode,owner(id).raw(id));
         break;
       }
     }
   }
   function dispose(){
-    disposed=true;view=undefined;loading++;clearInterval(heartbeat);clearTimeout(additionTimer);clearTimeout(reconnectTimer);
+    disposed=true;view=undefined;loading++;clearInterval(heartbeat);clearTimeout(additionTimer);
     for(const file of copies)discardCopy(file);
     if(published)void fs.promises.unlink(presence).catch(()=>{});
-    clearTimeout(releaseTimer);cancelReviews();stopVoice();const s=connection;connection=undefined;s?.dispose();loaded.clear();running.clear()
+    clearTimeout(releaseTimer);cancelReviews();stopVoice();
+    for(const entry of registry.all){
+      clearTimeout(entry.reconnectTimer);
+      const s=entry.connection;entry.connection=undefined;s?.dispose();
+    }
+    loaded.clear();running.clear();
   }
   ctx.subscriptions.push(
     {dispose},
@@ -1180,4 +1169,4 @@ function activate(ctx){
   // Focusing a view can itself wait for activation to finish.
   void checkDestination();
 }
-module.exports={activate,savedUsage,localPath,sameFolder};
+module.exports={activate,savedUsage:codex.savedUsage,localPath,sameFolder};

@@ -2,6 +2,9 @@
 
 Versions 0.1.0 through 0.1.27 were reconstructed from retained VSIX packages. Each snapshot preserves the shipped extension files. Commit dates record the import. The current build scripts, tests and development documentation are included at the end of the history.
 
+- **0.2.0** — Isolate agent connections, chat state and defaults. Show controls based on agent capabilities. Preserve existing Codex chat keys and test concurrent agents offline.
+- **0.1.39** — Show the active model in the picker and reset reasoning to a supported default when changing models.
+- **0.1.38** — Wrap Codex connections and chat operations in an adapter. Add agent grouping, agent-specific usage and open actions, and linked model and reasoning dropdowns.
 - **0.1.37** — Recognize Linux /home aliases to /var/home for workspace checks and file links. Hide the Windows microphone on other platforms.
 - **0.1.36** — Separate Groups, A–Z and Recent views. Add clearer dividers, shorten grouped titles and remember collapsed groups per workspace.
 - **0.1.35** — Restore queued follow-ups in a paused state, recover active chat controls and reconnect after interruptions. Prevent duplicate draft text, stale command output, abandoned chat locks and blocked workspace retries.

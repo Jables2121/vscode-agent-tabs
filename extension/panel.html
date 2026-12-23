@@ -13,9 +13,10 @@
 <header><button id="picker">Chats</button><div id="tabs" aria-label="Open chats"></div><button id="newChat" title="New chat">＋</button><button id="preferences" title="Agent Tabs settings">⚙</button><button id="refresh" title="Refresh saved chats" aria-label="Refresh saved chats">↻</button></header>
 <dialog id="prefs"><strong>Workspace settings</strong>
 <label>Group by<select id="groupBy"><option value="category">Title prefix</option><option value="workspace">Workspace</option></select></label>
+<label>Default agent<select id="defaultAgent"></select></label>
 <label>Default model<select id="defaultModel"></select></label>
 <label>Reasoning<select id="defaultEffort"></select></label>
-<label>Default approval<select id="defaultReview"><option value="user">Ask for approval</option><option value="auto_review">Approve for me</option></select></label>
+<label id="reviewLabel">Default approval<select id="defaultReview"><option value="user">Ask for approval</option><option value="auto_review">Approve for me</option></select></label>
 <label><input id="autoRefresh" type="checkbox"> Refresh idle chats every minute</label>
 <label><input id="notify" type="checkbox"> Notify me about background chats</label>
 <label><input id="protectPins" type="checkbox"> Keep pinned tabs during bulk close</label>
@@ -26,12 +27,12 @@
 <div id="filters">
 <input type="search" id="search" placeholder="Search chats or folders" aria-label="Search chats or folders">
 <select id="scope" aria-label="Chat filter"><option value="all">All folders</option><option value="local">This workspace</option><option value="archived">Archived</option></select>
-<select id="sort" aria-label="Chat list view" title="Chat list view" disabled><option value="groups">Groups</option><option value="title">A–Z</option><option value="recent">Recent</option></select>
+<select id="sort" aria-label="Chat list view" title="Chat list view" disabled><option value="groups">Groups</option><option value="title">A–Z</option><option value="recent">Recent</option><option value="agent">Agent</option></select>
 </div>
 <div id="results">Loading local conversations…</div>
 </section>
 <section id="conversation" hidden>
-<div id="meta"><button id="folder" aria-label="Change chat workspace"></button><button id="pin"></button><button id="official" title="Open in the official Codex extension">Open in Codex ↗</button></div>
+<div id="meta"><button id="folder" aria-label="Change chat workspace"></button><button id="pin"></button><button id="official" hidden>Open in agent ↗</button></div>
 <div id="findBar" hidden>
 <input type="search" id="query" aria-label="Find in conversation" placeholder="Find in conversation">
 <small id="matches" role="status"></small>
@@ -66,14 +67,14 @@
 </div>
 </section>
 <div id="queue" aria-label="Queued follow-ups" hidden></div>
-<div id="weekly" role="status"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3a9 9 0 1 1-9 9M3 3l9 9"/><circle cx="12" cy="12" r="3"/></svg>Weekly <span id="remaining">Checking usage…</span><span id="reset"></span></div>
+<div id="weekly" role="status"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3a9 9 0 1 1-9 9M3 3l9 9"/><circle cx="12" cy="12" r="3"/></svg><span id="usageLabel"></span><span id="remaining">Checking usage…</span><span id="reset"></span></div>
 <div id="composer" hidden>
 <button id="quote" hidden>↩ Reply to selection</button>
 <button id="plan" hidden title="Return to normal mode">Plan mode ×</button>
 <div id="slashes" class="popup" hidden></div>
 <div id="previews" aria-label="Pasted screenshots"></div>
 <div id="files"></div>
-<textarea rows="2" id="draft" aria-label="Message to Codex" placeholder="Continue this chat…"></textarea>
+<textarea rows="2" id="draft" aria-label="Message to agent" placeholder="Continue this chat…"></textarea>
 <small id="status" role="status"></small>
 <footer>
 <button id="add" aria-label="Add files or folders" title="Add files or folders" aria-expanded="false" aria-controls="adding">+</button>
@@ -87,13 +88,14 @@
 <button id="togglePlan">Plan mode</button><button id="forkChat">Fork chat</button>
 </div>
 <div id="approvals" class="popup" hidden>
-<strong>How should Codex actions be approved?</strong>
+<strong>How should agent actions be approved?</strong>
 <button id="ask">Ask for approval<small>Review requests yourself</small></button>
-<button id="auto">Approve for me<small>Codex reviews requests and may ask you</small></button>
+<button id="auto">Approve for me<small>The agent reviews requests and may ask you</small></button>
 </div>
 <div id="settings" class="popup" hidden>
+<label>Agent<select id="agent" title="Choosing another agent opens a new chat"></select></label>
 <label>Model<select id="model"></select></label>
-<div id="reason">Reasoning<div id="effort" role="group" aria-label="Reasoning level"></div></div>
+<label id="reason">Reasoning<select id="effort"></select></label>
 </div>
 </div>
 <script nonce="NONCE">/*JS*/</script></body></html>

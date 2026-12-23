@@ -68,7 +68,7 @@ class Server {
     });
   }
   async init(){
-    await this.call('initialize',{capabilities:{experimentalApi:true},clientInfo:{name:'saved_chat_tabs',title:'Agent Tabs',version:require('./package.json').version}});
+    await this.call('initialize',{capabilities:{experimentalApi:true},clientInfo:{name:'saved_chat_tabs',title:'Agent Tabs',version:require('../../package.json').version}});
     this.write({method:'initialized',params:{}});
     return this;
   }

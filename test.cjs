@@ -1,5 +1,5 @@
 const fs=require('fs'),path=require('path'),assert=require('assert/strict');
-const {visible,findBinary}=require('./extension/server');
+const {visible,findBinary}=require('./extension/agents/codex/server');
 assert.deepEqual(require('./extension/package.json').activationEvents,['*']);
 const pkg=require('./extension/package.json');
 assert.equal(pkg.displayName,'Agent Tabs');
@@ -74,7 +74,7 @@ class FakeServer {
         if(this.holdSteer)await new Promise(resolve=>{this.releaseSteer=resolve});
         if(this.rejectSteer)throw Error('Turn finished');
         return {turnId:p.expectedTurnId};
-      case 'turn/interrupt':this.interrupt=p.turnId;return {};
+      case 'turn/interrupt':this.interruptedTurn=p.turnId;return {};
       case 'turn/start':
         this.mode=p.collaborationMode;
         assert.equal(path.relative(root,p.cwd),'');
@@ -96,7 +96,7 @@ class FakeServer {
     }
   }
 }
-const serverModule=require('./extension/server');
+const serverModule=require('./extension/agents/codex/server');
 const turnFixture={durationMs:93000,startedAt:1700000000,completedAt:1700000093,status:'completed',items:[
   {type:'userMessage',content:[{text:'Test edits'}]},
   {type:'agentMessage',phase:'commentary',text:'Checking files'},
@@ -486,30 +486,31 @@ function stubTurn(){
   tab(0).click();await wait(()=>get('log').textContent.includes('External encoder scale'));
   assert.equal(get('remaining').textContent,'86% remaining');assert(get('reset').textContent);
   fake.notify('account/rateLimits/updated',{rateLimits:{primary:{windowDurationMins:300,usedPercent:7}}});
-  assert.equal(get('remaining').textContent,'Usage unavailable');
+  assert.equal(get('remaining').textContent,'');assert(get('usageLabel').hidden);
   fake.notify('account/rateLimits/updated',{rateLimits:{primary:{windowDurationMins:10080,usedPercent:27}}});
   assert.equal(get('remaining').textContent,'73% remaining');
-  get('choice').click();assert(!get('settings').hidden);assert.equal(get('model').children.length,2);
-  const level=s=>get('effort').children.find(n=>n.textContent===s);
+  get('choice').click();assert(!get('settings').hidden);assert.equal(get('model').children.length,1);
+  assert.equal(get('agent').value,'codex');assert.equal(get('official').textContent,'Open in Codex ↗');
+  const chooseLevel=s=>{get('effort').value=s;get('effort').onchange()};
   const offered=['Light','Medium','High','Extra high','Ultra'];
-  assert.deepEqual(get('effort').children.filter(n=>n.tagName==='button').map(n=>n.textContent),offered);
+  assert.deepEqual(get('effort').children.filter(n=>n.value).map(n=>n.textContent),offered);
   sample[0].model='test';sample[0].reasoningEffort='ultra';
   await listeners.at(-1)({type:'read',id:'0'});
   assert.equal(get('choice').textContent,'Example · Ultra');
-  assert.equal(level('Ultra')['aria-pressed'],'true');assert.equal(get('model').value,'');
+  assert.equal(get('effort').value,'ultra');assert.equal(get('model').value,'test');
   sample[0].reasoningEffort=null;
   await listeners.at(-1)({type:'read',id:'0'});
   assert.equal(get('choice').textContent,'Example · Light (default)');
-  level('Medium').click();assert(get('choice').textContent.includes('Medium'));
+  chooseLevel('medium');assert(get('choice').textContent.includes('Medium'));
   sample[0].reasoningEffort='high';
   await listeners.at(-1)({type:'read',id:'0'});
   assert.equal(get('choice').textContent,'Example · Medium');
-  get('model').value='';get('model').onchange();assert.equal(level('High')['aria-pressed'],'true');
-  get('model').value='test';get('model').onchange();assert.equal(level('Light')['aria-pressed'],'true');
+  assert.equal(get('model').value,'test');
+  get('model').value='test';get('model').onchange();assert.equal(get('effort').value,'low');
   console.log('Saved reasoning, labeled fallback, five supported levels and tab precedence passed');
-  level('Extra high').click();assert(get('choice').textContent.includes('Extra high'));
-  level('High').click();
-  tab(1).click();assert.equal(get('model').value,'');tab(0).click();assert.equal(level('High')['aria-pressed'],'true');
+  chooseLevel('xhigh');assert(get('choice').textContent.includes('Extra high'));
+  chooseLevel('high');
+  tab(1).click();assert.equal(get('model').value,'test');tab(0).click();assert.equal(get('effort').value,'high');
   await listeners.at(-1)({type:'send',id:'0',text:'Test',model:'hidden'});
   assert(get('notice').textContent.includes('unavailable'));
   const md='### Build verification\n\n| Check | Result |\n|---|---|\n| **Test** | ✅ Passed |\n\n1. *Item*\n\n[File](./test.md) [site](https://example.org) [bad](javascript:alert(1))\n\n```js\na < b\n```\n\n<img src=x>';
@@ -789,7 +790,7 @@ function stubTurn(){
   type('Also check this');assert.equal(get('send').textContent,'↑');
   assert.equal(get('send').className,'');
   assert(!enter({shiftKey:true}));assert(enter());assert(enter());
-  assert.equal(get('send').className,'stop');assert.equal(fake.interrupt,undefined);
+  assert.equal(get('send').className,'stop');assert.equal(fake.interruptedTurn,undefined);
   type('Later');get('send').click();type('Later');enter();
   assert.equal(rows().length,3);assert(!fake.steers);
   rows()[2].children[3].click();rows()[2].children[0].value='Revised';rows()[2].children[1].click();
@@ -807,7 +808,7 @@ function stubTurn(){
   assert(get('queue').hidden);fake.releaseSteer();tab(0).click();await wait(()=>rows().length===1);
   assert.equal(get('draft').value,'Next draft');assert.equal(fake.steers[2][1].url,screenshot);
   fake.releaseSteer=null;fake.rejectSteer=true;enter();action(1);await wait(()=>fake.releaseSteer);
-  get('send').click();await wait(()=>fake.interrupt==='abc');
+  get('send').click();await wait(()=>fake.interruptedTurn==='abc');
   const complete=()=>fake.notify('turn/completed',{threadId:'0',turn:{id:'abc',status:'completed'}});
   complete();fake.releaseSteer();await wait(()=>!rows()[0].children[1].disabled);
   assert.equal(rows().length,2);assert.equal(sent,3);
@@ -898,6 +899,125 @@ function stubTurn(){
   assert.equal(rows().length,0);
   assert(!drafts.get('queue.0'));
   console.log('Abandoned chat release, sidebar recreation, offline recovery and paused queue persistence passed');
+  // A UI-only adapter fixture. No external account or live conversation.
+  const emit=data=>sendToUI({data});
+  const demo={id:'demo',name:'Demo',canOpen:true};
+  const demoChat={id:'fixture',agent:'demo',title:'Demo chat',local:true,writable:true,cwd:root,model:'basic'};
+  emit({type:'models',agent:'demo',models:[
+    {id:'basic',name:'Basic',efforts:[]},
+    {id:'deep',name:'Deep',default:'brief',efforts:['brief','extended']},
+    {id:'fast',name:'Fast',default:'unsupported',efforts:['quick','extended']}
+  ]});
+  emit({type:'list',agents:[{id:'codex',name:'Codex',canOpen:true},demo],
+    items:[{...demoChat,id:'other',agent:'codex',title:'Another chat'},demoChat],selectId:'fixture'});
+  emit({type:'history',id:'fixture',messages:[]});
+  assert.equal(get('agent').value,'demo');assert.equal(get('official').textContent,'Open in Demo ↗');
+  assert(get('reason').hidden&&get('weekly').hidden);
+  assert.deepEqual(get('model').children.map(n=>n.value),['basic','deep','fast']);
+  assert.equal(get('model').value,'basic');
+  get('model').value='deep';get('model').onchange();
+  assert(!get('reason').hidden);assert.deepEqual(get('effort').children.map(n=>n.value),['brief','extended']);
+  chooseLevel('extended');assert.equal(get('choice').textContent,'Deep · Extended');
+  get('model').value='fast';get('model').onchange();
+  assert.equal(get('effort').value,'quick');
+  assert.deepEqual(get('effort').children.map(n=>n.value),['quick','extended']);
+  get('model').value='deep';get('model').onchange();assert.equal(get('effort').value,'brief');
+  get('model').value='basic';get('model').onchange();assert(get('reason').hidden);
+  assert.equal(get('choice').textContent,'Basic');
+  emit({type:'usage',agent:'demo',label:'Daily',remaining:55});
+  assert.equal(get('usageLabel').textContent,'Daily');assert.equal(get('remaining').textContent,'55% remaining');
+  emit({type:'usage',agent:'codex',label:'Weekly',remaining:80});
+  assert.equal(get('remaining').textContent,'55% remaining');
+  get('picker').click();setSort('agent');
+  assert.equal(storage.sort,'agent');assert.deepEqual(buckets().map(b=>b.textContent),['▾ Codex · 1','▾ Demo · 1']);
+  get('picker').click();
+  const beforeSwitch=sample.length;
+  get('agent').value='codex';get('agent').onchange();
+  await wait(()=>sample.length===beforeSwitch+1&&get('agent').value==='codex');
+  assert.equal(get('model').value,'test');
+  assert.equal(get('effort').value,'high');
+  assert.deepEqual(get('model').children.map(n=>n.value),['test']);
+  console.log('Agent-specific models, reasoning, usage, open label and grouping passed');
   }
+  ctx.subscriptions[0].dispose();ctx.subscriptions=[];
+  const codex=require('./extension/agents/codex/adapter');
+  const {Registry}=require('./extension/agents/registry');
+  assert.throws(()=>new Registry([codex,codex]),/duplicate/);
+  assert.throws(()=>new Registry([codex]).get('codex').key('demo:0'),/Invalid/);
+  let second,unavailable=true,access='unsupported';
+  const shared={id:'0',title:'Parallel fixture',cwd:root,local:true,writable:true,model:'basic',updated:1};
+  class DemoClient{
+    constructor(vscode,cwd,emit,disconnect){Object.assign(this,{emit,disconnect});second=this}
+    async init(){}
+    dispose(){}
+    async close(){}
+    async chats(){if(unavailable)throw Error('Demo unavailable');return [shared]}
+    async models(){return [{id:'basic',name:'Basic',efforts:[],isDefault:true}]}
+    async read(id){assert.equal(id,'0');return shared}
+    async history(id){assert.equal(id,'0');return {messages:[{who:'Demo',text:'Demo history'}]}}
+    async authorize(){}
+    async resume({threadId}){
+      assert.equal(threadId,'0');
+      return {id:threadId,writable:true,cwd:root,access,roots:[root]};
+    }
+    async start(id,cwd,settings,input){
+      assert.equal(id,'0');assert.equal(settings.reviewer,undefined);
+      this.received=input.text;
+      return {turnId:'abc'};
+    }
+  }
+  storage={tabs:['0','demo:0'],active:'0',pins:['0','demo:0'],manualReview:['demo:0']};
+  drafts.set('draft.0','Codex only');drafts.set('draft.demo:0','Demo only');
+  sample[0].cwd=root;fake.changed=null;
+  ext.activate(ctx,[codex,{agent:{id:'demo',name:'Demo',capabilities:{}},Client:DemoClient}]);
+  await launch();
+  await wait(()=>get('log').textContent.includes('External encoder scale'));
+  assert.equal(get('tabs').children.length,1);
+  get('sort').value='recent';get('sort').onchange();
+  assert.deepEqual([...storage.tabs],['0','demo:0']);
+  assert.deepEqual([...storage.pins],['0','demo:0']);
+  assert.deepEqual([...storage.manualReview],['demo:0']);
+  unavailable=false;
+  await listeners.at(-1)({type:'refresh'});
+  assert.equal(get('tabs').children.length,2);
+  assert.equal(get('draft').value,'Codex only');
+  tab(1).click();
+  await wait(()=>get('log').textContent.includes('Demo history'));
+  assert.equal(get('pin').textContent,'★ Pinned');
+  get('tabs').children[1].oncontextmenu({preventDefault(){}});
+  assert(!/Rename|Archive|Fork/.test(get('tabMenu').textContent));
+  assert(get('meta').children.at(-1).hidden);
+  console.log('Unavailable agent layout recovery, capability menus and independent chat state passed');
+  assert.equal(get('draft').value,'Demo only');
+  assert(get('approval').hidden&&get('add').hidden&&get('official').hidden&&get('weekly').hidden);
+  get('preferences').click();
+  get('defaultAgent').value='demo';get('defaultAgent').onchange();
+  get('defaultModel').value='basic';get('savePrefs').click();
+  assert.equal(drafts.get('preferences').byAgent.demo.model,'basic');
+  assert.notEqual(drafts.get('preferences').byAgent.codex.model,'basic');
+  get('send').click();await wait(()=>get('notice').textContent.includes('Unsupported sandbox'));
+  assert.equal(second.received,undefined);
+  assert.equal(get('draft').value,'Demo only');
+  access='read';
+  get('send').click();await wait(()=>second.received==='Demo only');
+  type('queued');get('send').click();
+  assert.equal(drafts.get('queue.demo:0')[0].text,'queued');assert(!drafts.get('queue.0'));
+  tab(0).click();await wait(()=>!get('draft').disabled);
+  assert.equal(get('draft').value,'Codex only');
+  assert(!get('approval').hidden);
+  const before=sent;
+  get('send').click();await wait(()=>get('send').title==='Stop');
+  assert.equal(sent,before+1);
+  second.emit('delta',{threadId:'0',turnId:'abc',item:'same',text:'Demo stream'});
+  assert(!get('log').textContent.includes('Demo stream'));
+  second.disconnect(Error('Mock demo disconnect'));
+  second.emit('completed',{threadId:'0',turnId:'abc',status:'completed'});
+  fake.notify('item/agentMessage/delta',{threadId:'0',turnId:'abc',itemId:'same',delta:'Codex stream'});
+  assert(get('log').textContent.includes('Codex stream'));
+  assert.equal(get('send').title,'Stop');
+  fake.notify('turn/completed',{threadId:'0',turn:{id:'abc',status:'completed'}});
+  await wait(()=>!get('choice').disabled);
+  assert.equal(sent,before+1);
+  console.log('Two agents with identical chat and turn IDs, isolated defaults, drafts, queue, streaming and disconnect passed');
  }finally{ctx.subscriptions[0].dispose()}
 })().catch(e=>{console.error(e);process.exitCode=1})

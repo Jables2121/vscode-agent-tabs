@@ -2,13 +2,21 @@
 
 Free, independent preview for desktop VS Code 1.106+ and the official OpenAI Codex extension. No paid tiers, npm install, path setting, account migration or separate API key. ChatGPT plan limits still apply when you send a message.
 
+## Agent preferences
+
+Use the gear menu to choose the default agent for new chats. Each agent remembers its own model, reasoning and approval defaults in the workspace. Existing chats keep their original agent. Their drafts, pins and queues keep their existing Codex storage keys.
+
+Controls appear only for supported features. An agent without usage or context data leaves that part of the bar empty. Codex is currently the only available agent.
+
+If an agent cannot load its chats at startup, Agent Tabs keeps its saved tabs and pins. Refresh after the agent reconnects to restore them. Restored follow-ups stay paused until you review them.
+
 ## Switching windows
 
 A banner identifies another Agent Tabs workspace holding the chat. **Switch window** opens the VS Code window picker. Choose the named workspace. Windows exchange chat IDs, a workspace name and a timestamp in local extension storage. Entries expire after 12 seconds. Official Codex windows do not publish this information.
 
 VS Code notifications for background replies, questions and approvals include **Open chat**. Turn them off in the gear menu.
 
-When you leave a VS Code window or hide the Agents sidebar, the extension releases its idle Codex connection so another window can continue the conversation. All tabs share that connection. Active turns, pending approvals and new chats awaiting their first message can delay release. Agent Tabs briefly retries a busy writer when resuming and keeps your draft if the chat stays locked. It never automatically resends a message.
+When you leave a VS Code window or hide the Agents sidebar, the extension releases idle connections so another window can continue the conversation. Tabs for the same agent share a connection. Active turns, pending approvals and new chats awaiting their first message can delay release. Agent Tabs briefly retries a busy writer when resuming and keeps your draft if the chat stays locked. It never automatically resends a message.
 
 ## Chats in other folders
 
@@ -87,7 +95,7 @@ Agent Tabs lets you read chats across workspaces. To keep commands and edits in 
 - The local Codex app server supplies separate active and archived lists for the current account. Each shows up to about 2,000 recent chats across folders and hides subagent and Guardian entries. **This workspace** narrows the active list. Only chats returned by the local server are available. There is no Claude integration.
 - Reading a tab fetches the last 20 turns. **Load earlier messages** expands the view up to 300 turns. Codex replies support Markdown headings, lists, tables, links, quotes and code blocks. Remote images and embedded HTML stay inactive. Use the official extension for the full tools, attachments and approval controls.
 - **Weekly** shows the remaining percentage and local reset date for the seven-day Codex limit when available. Refresh to check again.
-- The bottom-right model button shows the saved reasoning level unless a workspace or tab choice overrides it. **Use chat setting** follows the resumed session. If no level is reported, the model default is labeled as such. The picker offers Light, Medium, High, Extra high and Ultra when supported by the model. Selecting a level explicitly sets the displayed model.
+- The bottom-right popup lists **Agent**, **Model** and **Reasoning** in order. Existing chats stay with their original agent. Codex is the only connected agent. Models without adjustable reasoning hide that row. The usage bar shows only available data. Choose **Agent** in the chat list to group chats by agent with pinned chats first. The bottom-right model button shows the saved reasoning level unless a workspace or tab choice overrides it. The model dropdown shows the effective model. Selecting a model resets reasoning to its supported default, falling back to its first available level. **Follow each chat** in workspace preferences leaves saved model choices in effect. Choosing another connected agent opens a new chat with its own defaults. If no level is reported, the model default is labeled as such. The picker offers Light, Medium, High, Extra high and Ultra when supported by the model. Selecting a level explicitly sets the displayed model.
 - **+** adds file and folder paths to the prompt. PNG, JPEG and WebP files are sent as local images. Remove a selection by clicking its chip. Only choose content you intend to share. Sandbox permissions still apply to paths.
 - **Ask for approval** requests manual review. **Approve for me** routes review to Codex. Agent Tabs remembers this choice per chat in the current workspace. Remaining command and file requests appear above the composer. Expand **Full command** to inspect the exact command, then choose **Allow once** or **Decline**. Unsupported requests are declined. Neither mode enables full access.
 - **Microphone** is visible only on Windows and starts desktop speech recognition after confirmation. Speak one phrase and review the resulting draft. Click again to cancel. If unavailable, focus the draft and press Win+H for Windows voice typing.

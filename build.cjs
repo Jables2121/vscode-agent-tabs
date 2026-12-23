@@ -13,7 +13,7 @@ const test = spawnSync(process.execPath, ['test.cjs'], {stdio:'inherit'});
 if (test.error) throw test.error;
 if (test.status !== 0) throw Error('Tests failed. No VSIX built.');
 const files = ['[Content_Types].xml','extension.vsixmanifest',
-  ...['package.json','README.md','LICENSE.txt','extension.js','server.js','panel.html',
+  ...['package.json','README.md','LICENSE.txt','extension.js','common.js','agents/registry.js','agents/codex/server.js','agents/codex/adapter.js','panel.html',
       'marked.min.js','Marked License.md','panel.js','style.css','tabs.svg'].map(f=>'extension/'+f)];
 function crc32(buf) {
   let crc = -1;

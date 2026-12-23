@@ -32,10 +32,23 @@ The checkout contains source code. Conversations, sign-in details, drafts and pr
 
 ## Project files
 
-- `extension/extension.js` handles VS Code and message routing. `extension/server.js` communicates with the bundled Codex app server.
+- `extension/extension.js` handles VS Code, trust checks and message routing. `extension/common.js` contains shared path and usage checks.
+- `extension/agents/registry.js` scopes chats to their owning agent. Each agent has an independent client, catalog, connection lifecycle and recovery timer.
+- `extension/agents/codex/adapter.js` translates Codex operations, model choices and events. `extension/agents/codex/server.js` communicates with the bundled app server.
 - `extension/panel.html`, `extension/panel.js` and `extension/style.css` render the right sidebar.
 - `test.cjs` uses simulated VS Code, Codex and DOM objects to check behavior without opening an account or sending a real prompt.
 - `extension/marked.min.js` is the bundled Marked 15.0.12 lexer (MIT, see `extension/Marked License.md`). The panel builds DOM nodes from tokens. The build remains offline.
 - `build.cjs` packages the runtime files and excludes development files. The manifest template takes its version from `extension/package.json`.
 
 See [the extension guide](extension/README.md) for supported operations and limitations.
+
+## Adding an agent
+
+Register a built-in adapter in the activation list and include its runtime files in `build.cjs`. Codex is the only production adapter. The second agent in `test.cjs` is an offline fixture.
+
+- Export an `agent` descriptor with a unique lowercase ID, name, supported capabilities and optional native open action. Export a `Client` that accepts VS Code, the working directory, an event callback and a disconnect callback.
+- Use native chat IDs inside the client. The registry adds an agent prefix outside the client. Legacy Codex IDs keep their original storage keys.
+- Return models with an ID, display name, default level and supported efforts. Use an empty efforts array for fixed models. Advertise optional features only when implemented.
+- Translate history into display rows and emit events such as `started`, `activity`, `delta`, `command` and `completed` with native thread and turn IDs. Emit a completion error as a message string. Resolve questions and approvals through the host. Decline unsupported permission requests.
+- Return a flat chat record from `read`, including `id`, `cwd`, `writable` and `state`. Verify account access before sending. On resume or creation return `id`, `cwd`, `roots`, `writable` and `access`. The host accepts only `read` and `workspace` access. Return `{turnId}` from start and steer.
+- Report a failed chat listing by rejecting the request. An empty successful list means the agent has no chats. The distinction lets the host preserve tabs and pins through an outage.

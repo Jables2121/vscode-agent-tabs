@@ -8,7 +8,14 @@ const tell=(type,data={})=>api.postMessage({type,...data});
 const state=new Map();
 let chats=new Map(),tabs=[],pins=[],active=null,picker=true,ready=false;
 const log=el('log'),draft=el('draft');
-let models=[];
+let agents=[];
+const catalogs=new Map(),usageByAgent=new Map();
+const ownerOf=t=>agents.find(a=>a.id===t?.agent);
+const catalog=t=>catalogs.get(t?.agent)||[];
+const agentName=t=>ownerOf(t)?.name||t?.agent||'Other';
+const supports=(id,feature)=>!!ownerOf(chats.get(id))?.capabilities?.[feature];
+const defaultAgent=()=>agents.find(a=>a.id===prefs.agent)?.id||agents[0]?.id;
+const agentPrefs=id=>prefs.byAgent?.[id]||(id==='codex'?prefs:{});
 const choice=el('choice'),settings=el('settings'),model=el('model'),effort=el('effort');
 const menus=[['choice','settings'],['approval','approvals'],['add','adding']];
 function menu(open){
@@ -30,7 +37,8 @@ const marksButton=button('⚐','Show bookmarked messages in this chat',()=>{
   st.scroll=st.markedOnly?0:st.beforeMarks;
   controls();transcript();
 });
-el('meta').append(marksButton,button('⇩','Export conversation as Markdown',()=>tell('export',{id:active})));
+const exportButton=button('⇩','Export conversation as Markdown',()=>tell('export',{id:active}));
+el('meta').append(marksButton,exportButton);
 el('switchOwner').onclick=()=>tell('switch',{id:active});
 function owner(){
   const name=owners.get(active);
@@ -48,7 +56,7 @@ function messageTools(box,m,st){
     storeScroll();controls();transcript();
   },marked?'flag marked':'flag');
   tools.append(toggle);
-  if(m.before&&m.text&&chats.get(id)?.local&&!st.busy&&!st.external){
+  if(supports(id,'fork')&&m.before&&m.text&&chats.get(id)?.local&&!st.busy&&!st.external){
     tools.append(button('Edit & branch','Create a new chat before this turn and edit its text. Reattach images separately.',()=>{
       tell('branch',{id,before:m.before,text:m.text});
     }));
@@ -81,7 +89,7 @@ composer.ondrop=async e=>{
   e.stopPropagation?.();
   e.preventDefault();
   const id=active,st=item(id),dt=e.dataTransfer;
-  if(draft.disabled||st.waiting||st.pasting||st.steering)return;
+  if(draft.disabled||st.waiting||st.pasting||st.steering||!supports(id,'attachments'))return;
   const uris=dt.getData('text/uri-list').split(/\r?\n/).filter(x=>/^file:/i.test(x));
   if(!uris.length){
     for(const type of ['resourceurls','codefiles']){
@@ -126,7 +134,7 @@ function updateTime(){
 }
 if(typeof setInterval==='function')setInterval(updateTime,1000);
 const contextLabel=node('span','');contextLabel.id='context';el('weekly').append(contextLabel);
-el('newChat').onclick=()=>tell('new');
+el('newChat').onclick=()=>tell('new',{agent:defaultAgent()});
 el('forkChat').onclick=()=>{menu();tell('fork',{id:active})};
 el('tabs').onwheel=e=>{
   const bar=el('tabs');
@@ -135,31 +143,63 @@ el('tabs').onwheel=e=>{
 if(typeof setInterval==='function')setInterval(()=>{
   if(ready&&prefs.refresh!==false&&!document.hidden)tell('poll');
 },60000);
-function defaultLevels(){
-  const m=models.find(x=>x.id===el('defaultModel').value);
-  fill(el('defaultEffort'),[['','Model default'],...(m?.efforts||[]).map(e=>[e,labels(e)])],m?.efforts.includes(prefs.effort)?prefs.effort:'');
+function renderUsage(){
+  const id=picker?defaultAgent():chats.get(active)?.agent;
+  const usage=usageByAgent.get(id),st=picker?null:state.get(active);
+  const valid=Number.isFinite(usage?.remaining);
+  el('usageLabel').hidden=!valid;
+  el('usageLabel').textContent=valid?usage.label||'Usage':'';
+  el('remaining').textContent=valid?usage.remaining+'% remaining':'';
+  const date=new Date(usage?.reset*1000);
+  el('reset').textContent=valid&&usage.reset&&Number.isFinite(date.valueOf())?'Resets '+date.toLocaleDateString(undefined,{month:'short',day:'numeric'}):'';
+  contextLabel.textContent=st?.context||'';
+  contextLabel.title=st?.tokens||'';
+  contextLabel.hidden=!st?.context;
+  el('weekly').hidden=(!picker&&el('composer').hidden)||(!valid&&!st?.context);
 }
-el('defaultModel').onchange=defaultLevels;
+function defaultLevels(saved){
+  const m=catalogs.get(el('defaultAgent').value)?.find(x=>x.id===el('defaultModel').value);
+  fill(el('defaultEffort'),[['','Model default'],...(m?.efforts||[]).map(e=>[e,labels(e)])],m?.efforts.includes(saved)?saved:'');
+}
+el('defaultModel').onchange=()=>defaultLevels();
+let pendingDefaults,editingAgent;
+function loadDefaults(){
+  editingAgent=el('defaultAgent').value;
+  const saved=pendingDefaults[editingAgent]||agentPrefs(editingAgent);
+  const models=catalogs.get(editingAgent)||[];
+  fill(el('defaultModel'),[['','Follow each chat'],...models.map(m=>[m.id,m.name])],saved.model||'');
+  defaultLevels(saved.effort);
+  el('defaultReview').value=saved.reviewer||'user';
+  el('reviewLabel').hidden=!agents.find(a=>a.id===editingAgent)?.capabilities?.approvals;
+}
+function captureDefaults(){
+  pendingDefaults[editingAgent]={model:el('defaultModel').value,effort:el('defaultEffort').value,reviewer:el('defaultReview').value};
+}
+el('defaultAgent').onchange=()=>{captureDefaults();loadDefaults()};
 el('preferences').onclick=()=>{
-  fill(el('defaultModel'),[['','Use chat setting'],...models.map(m=>[m.id,m.name])],prefs.model||'');
-  defaultLevels();el('groupBy').value=prefs.group||'category';
-  el('defaultReview').value=prefs.reviewer||'user';
+  pendingDefaults={...prefs.byAgent};
+  fill(el('defaultAgent'),agents.map(a=>[a.id,a.name]),defaultAgent());
+  loadDefaults();el('groupBy').value=prefs.group||'category';
   el('notify').checked=prefs.notify!==false;
   el('autoRefresh').checked=prefs.refresh!==false;el('protectPins').checked=prefs.protect!==false;
   el('prefs').showModal();
 };
 el('cancelPrefs').onclick=()=>el('prefs').close();
 el('savePrefs').onclick=()=>{
-  prefs={group:el('groupBy').value,model:el('defaultModel').value,effort:el('defaultEffort').value,
-    reviewer:el('defaultReview').value,refresh:el('autoRefresh').checked,protect:el('protectPins').checked,notify:el('notify').checked};
+  captureDefaults();
+  const {model,effort,reviewer}=pendingDefaults.codex||prefs;
+  prefs={group:el('groupBy').value,model,effort,reviewer,byAgent:pendingDefaults,agent:editingAgent,
+    refresh:el('autoRefresh').checked,protect:el('protectPins').checked,notify:el('notify').checked};
   tell('preferences',{prefs});el('prefs').close();
   for(const [id,st] of state)if(!st.busy)defaults(id,st);
   paint();
 };
 function defaults(id,st){
+  const t=chats.get(id),prefs=agentPrefs(t?.agent);
   if(!st.customModel){
-    st.model=prefs.model||undefined;
-    st.effort=st.model&&['low','medium','high','xhigh','ultra'].includes(prefs.effort)?prefs.effort:undefined;
+    const m=catalog(t).find(x=>x.id===prefs.model);
+    st.model=m?.id;
+    st.effort=m?.efforts.includes(prefs.effort)?prefs.effort:undefined;
   }
   st.reviewer=manualReview.has(id)?'user':autoReview.has(id)?'auto_review':prefs.reviewer||'user';
 }
@@ -191,6 +231,7 @@ draft.onpaste=async e=>{
   e.preventDefault();
   const id=active,st=item(id);
   if(draft.disabled||st.waiting||st.steering||st.pasting)return;
+  if(!supports(id,'images')){st.note='This agent cannot accept images.';controls();return}
   if([...st.images,...files].reduce((sum,f)=>sum+f.size,0)>20*1024*1024){
     st.note='Pasted images exceed 20 MB. Remove an image or paste a smaller screenshot.';controls();return;
   }
@@ -226,40 +267,56 @@ function fill(select,values,value){
   }
   select.value=value;
 }
+function defaultEffort(m){
+  return m?.efforts.includes(m.default)?m.default:m?.efforts[0];
+}
+el('agent').onchange=()=>{
+  const target=el('agent').value;
+  const current=chats.get(active)?.agent;
+  el('agent').value=current;
+  if(target!==current&&!item(active).busy&&agents.some(a=>a.id===target))
+    tell('new',{agent:target});
+};
 function choices(){
   if(!active)return;
+  const t=chats.get(active),models=catalog(t);
+  fill(el('agent'),agents.map(a=>[a.id,a.name]),t.agent);
   const st=item(active),selected=models.find(x=>x.id===st.model);
   const current=chats.get(active)?.model;
   const match=models.find(x=>x.id===current);
-  const resolved=selected||match||models.find(x=>x.isDefault)||models[0];
-  const name=selected?.name||match?.name||current||(resolved?.isDefault?resolved.name:'Chat default');
+  const resolved=selected||match||(!current&&(models.find(x=>x.isDefault)||models[0]));
+  const name=resolved?.name||current||'Models unavailable';
   // An inherited level is display information, never an implicit turn override.
   const saved=chats.get(active)?.reasoningEffort;
   const inherited=selected?st.effort:saved;
-  const fallback=(selected||match||(!current&&resolved?.isDefault))?resolved?.default:undefined;
-  const shown=inherited||fallback;
-  const source=inherited?(selected?'Selected level':'Chat setting'):'Model default';
-  fill(model,[['','Use chat setting'],...models.map(x=>[x.id,x.name])],selected?.id||'');
-  const levels=resolved?.efforts||[];
-  effort.replaceChildren();
-  if(!selected&&!match&&resolved)effort.append(node('small','','Selecting a level uses '+resolved.name));
-  if(!levels.length)effort.append(node('small','','No adjustable reasoning levels for this model.'));
-  for(const level of levels){
-    const b=button(labels(level),labels(level),()=>{
-      st.customModel=true;st.model=resolved.id;st.effort=level;choices();menu();choice.focus();
-    });
-    b.setAttribute('aria-pressed',String(shown===level));effort.append(b);
+  const supported=resolved?.efforts.includes(inherited);
+  const shown=supported?inherited:defaultEffort(resolved);
+  const source=supported?(selected?'Selected level':'Chat setting'):'Model default';
+  fill(model,models.map(x=>[x.id,x.name]),resolved?.id||'');
+  if(!resolved){
+    const savedModel=node('option','',name);
+    savedModel.value=current||'';savedModel.disabled=true;
+    model.append(savedModel);model.value=savedModel.value;
   }
-  const detail=shown?labels(shown)+(inherited?'':' (default)'):'Default';
-  choice.textContent=name+' · '+detail;
+  const levels=resolved?.efforts||[];
+  const options=levels.map(level=>[level,labels(level)]);
+  fill(effort,options,shown||'');
+  el('reason').hidden=!levels.length;
+  effort.title=source;
+  effort.onchange=()=>{
+    if(st.busy||!levels.includes(effort.value))return;
+    st.customModel=true;st.model=resolved.id;st.effort=effort.value;choices();
+  };
+  const detail=shown?labels(shown)+(supported?'':' (default)'):'Default';
+  choice.textContent=levels.length?name+' · '+detail:name;
   choice.title=choice.textContent+' — '+(models.length?(shown?source:'No reasoning level reported'):'Models unavailable. Refresh to retry.');
-  choice.disabled=!models.length||st.busy;
+  choice.disabled=(!models.length&&agents.length<2)||st.busy;
   if(choice.disabled)toggleSettings(false);
 }
 model.onchange=()=>{
-  item(active).customModel=true;
-  const st=item(active),m=models.find(x=>x.id===model.value);
-  st.model=m?.id;st.effort=m?.efforts.includes(m.default)?m.default:undefined;choices();
+  const st=item(active),m=catalog(chats.get(active)).find(x=>x.id===model.value);
+  if(!m||st.busy)return choices();
+  st.customModel=true;st.model=m.id;st.effort=defaultEffort(m);choices();
 };
 document.onclick=e=>{if(!menus.some(([a,b])=>el(a).contains(e.target)||el(b).contains(e.target)))menu()};
 const tabMenu=el('tabMenu');
@@ -381,14 +438,14 @@ function tabActions(box,id,st){
       const b=button(text,text,()=>{tabMenu.hidden=true;fn()});
       b.disabled=disabled;tabMenu.append(b);
     };
-    add('Rename…',()=>tell('rename',{id}));
+    if(supports(id,'rename'))add('Rename…',()=>tell('rename',{id}));
     add(pins.includes(id)?'Unpin':'Pin',()=>pin(id));
-    add('Archive…',()=>tell('archive',{id}),st.busy||!!st.listening);
+    if(supports(id,'archive'))add('Archive…',()=>tell('archive',{id}),st.busy||!!st.listening);
     add('Close',()=>closeTab(id),st.busy);
     add('Close others',()=>closeGroup(id,false));
     add('Close tabs to right',()=>closeGroup(id,true));
     add('Reopen closed tab',reopen,!closed.length);
-    add('Fork chat',()=>tell('fork',{id}),st.busy);
+    if(supports(id,'fork'))add('Fork chat',()=>tell('fork',{id}),st.busy);
     tabMenu.hidden=false;
     tabMenu.style.left=Math.max(0,Math.min(e.clientX,window.innerWidth-tabMenu.offsetWidth))+'px';
     tabMenu.style.top=Math.max(0,Math.min(e.clientY,window.innerHeight-tabMenu.offsetHeight))+'px';
@@ -405,13 +462,13 @@ function strip(){
     const hint={'⚠':'Awaiting approval','?':'Awaiting answer','◌':'Working','✓':'Completed','✕':'Failed','■':'Stopped'}[status];
     const b=button([status,st.draft?'✎':'',t.title].filter(Boolean).join(' '),[t.title,hint,st.draft?'Unsent draft':''].filter(Boolean).join(' · '),()=>openTab(id));
     const close=button('×','Close '+t.title,()=>closeTab(id),'close');close.disabled=st.busy;
-    const preview=[...(st.messages||[])].reverse().find(x=>x.who==='Codex'&&x.text)?.text;
+    const preview=[...(st.messages||[])].reverse().find(x=>x.who===agentName(t)&&x.text)?.text;
     if(preview)b.title+='\n'+preview.replace(/\s+/g,' ').slice(0,240);
     if(owners.has(id))b.title+='\nOpen in '+owners.get(id);
     b.onmouseenter=()=>{if(!st.messages&&!st.busy)request(id)};
     // The first click rebuilds the strip, replacing the target of the second click.
     b.onclick=e=>{
-      if(e?.detail&&lastClick?.id===id&&Date.now()-lastClick.time<420){
+      if(supports(id,'rename')&&e?.detail&&lastClick?.id===id&&Date.now()-lastClick.time<420){
         lastClick=null;tell('rename',{id});return;
       }
       lastClick=e?.detail?{id,time:Date.now()}:null;openTab(id);
@@ -433,23 +490,23 @@ function results(){
   const q=el('search').value.trim().toLowerCase();
   const source=archived?archivedChats:[...chats.values()];
   const filtered=source.filter(t=>(el('scope').value!=='local'||t.inWorkspace)&&(t.title+' '+t.cwd).toLowerCase().includes(q));
-  const grouped=sort.value==='groups',byFolder=prefs.group==='workspace';
+  const byAgent=sort.value==='agent',grouped=byAgent||sort.value==='groups',byFolder=prefs.group==='workspace';
   const prefix=t=>t.title.match(/^([^:]{1,32}):/u)?.[1].trim().toUpperCase();
   if(sort.value!=='recent')filtered.sort((a,b)=>titles.compare(a.title,b.title));
   for(const pinned of [true,false]){
     const group=filtered.filter(t=>pins.includes(t.id)===pinned);
     if(!group.length)continue;
     if(pinned||!grouped)area.append(node('div','group',(pinned?'Pinned':sort.value==='title'?'A–Z':'Recent')+'  ·  '+group.length));
-    const categories=grouped&&!pinned&&!byFolder;
+    const categories=grouped&&!byAgent&&!pinned&&!byFolder;
     const displayTitle=t=>categories&&prefix(t)?t.title.slice(t.title.indexOf(':')+1).trim()||t.title:t.title;
     const buckets=new Map();
     for(const t of group){
-      const key=categories?prefix(t)||'Other':grouped&&!pinned?displayFolder(t.cwd)||'Local':'';
+      const key=byAgent&&!pinned?agentName(t):categories?prefix(t)||'Other':grouped&&!pinned?displayFolder(t.cwd)||'Local':'';
       if(!buckets.has(key))buckets.set(key,[]);
       buckets.get(key).push(t);
     }
     for(const key of [...buckets.keys()].sort(titles.compare)){
-      const list=buckets.get(key),token=JSON.stringify([byFolder?'workspace':'category',key]);
+      const list=buckets.get(key),token=JSON.stringify([byAgent?'agent':byFolder?'workspace':'category',key]);
       if(key){
         if(categories)list.sort((a,b)=>titles.compare(displayTitle(a),displayTitle(b)));
         const folded=!q&&collapsed.has(token);
@@ -490,12 +547,12 @@ function results(){
         banner('');moving.add(t.id);results();tell(archived?'restore':'archive',{id:t.id});
       },'archiveAction');
       action.disabled=moving.has(t.id)||item(t.id).busy||!!item(t.id).listening;
-      row.append(action);
+      if(ownerOf(t)?.capabilities?.archive)row.append(action);
       area.append(row);
     }
     }
   }
-  if(!filtered.length)area.append(node('p','sub',source.length?'No matching chats.':archived?'No archived chats.':'No local Codex chats found. Refresh after opening a chat in Codex.'));
+  if(!filtered.length)area.append(node('p','sub',source.length?'No matching chats.':archived?'No archived chats.':'No local chats found. Open a chat in your agent and refresh.'));
 }
 function showReview(st){
   const r=st.reviews[0],box=el('review');
@@ -564,20 +621,28 @@ function controls(){
   const extra=(t.roots||[]).filter(root=>root!==t.cwd);
   el('folder').textContent=folder+(extra.length?' +'+extra.length:'');
   el('folder').title=['Change chat workspace',folder,...extra.map(displayFolder)].join('\n');
-  el('folder').disabled=!!(st.busy||st.external||st.listening||st.changing||t.provider!=='openai');
+  el('folder').disabled=!!(st.busy||st.external||st.listening||st.changing||!supports(active,'workspace')||!t.writable);
   el('pin').textContent=pins.includes(active)?'★ Pinned':'☆ Pin';
-  el('official').disabled=st.busy;
+  exportButton.hidden=!supports(active,'export');
+  const official=el('official');
+  official.hidden=!ownerOf(t)?.canOpen;
+  official.textContent='Open in '+agentName(t)+' ↗';
+  official.disabled=st.busy;
   showReview(st);
   showQuestions(st);
-  contextLabel.textContent=st.context||'Context —';
-  contextLabel.title=st.tokens||'Waiting for Codex to report context usage for this chat.';
+
   el('plan').hidden=st.mode!=='plan';
   el('togglePlan').textContent=st.mode==='plan'?'Exit plan mode':'Plan mode';
   el('togglePlan').disabled=el('plan').disabled=el('forkChat').disabled=st.busy;
+  el('togglePlan').hidden=!supports(active,'plan');
+  el('forkChat').hidden=!supports(active,'fork');
+  el('approval').hidden=!supports(active,'approvals');
+  el('addFiles').hidden=el('addFolders').hidden=!supports(active,'attachments');
+  el('add').hidden=el('addFiles').hidden&&el('togglePlan').hidden&&el('forkChat').hidden;
   slashMenu(st);
-  const locked=!st.busy&&(!t.local||t.provider!=='openai'||!!st.external);
+  const locked=!st.busy&&(!t.local||!t.writable||!!st.external);
   el('locked').hidden=!locked;
-  el('weekly').hidden=el('composer').hidden=locked;
+  el('composer').hidden=locked;renderUsage();
   if(locked){
     menu();
     if(st.listening)tell('cancelVoice',{id:active});
@@ -585,7 +650,7 @@ function controls(){
     const open=!t.local&&t.cwd;
     el('lockTitle').textContent=!t.local?'This chat belongs to another workspace':
       st.external?'This chat is active elsewhere':'This chat is read-only';
-    const available=!!open&&t.provider==='openai';
+    const available=!!open&&t.writable;
     for(const type of ['continueHere','addWorkspace']){
       const b=el(type);
       b.hidden=!available;
@@ -598,7 +663,7 @@ function controls(){
     }
     action.disabled=!!st.changing;
     el('lockDetail').textContent=open?folder:
-      !t.local?'The original folder is unavailable.':st.external?'Wait for the current turn to finish, then retry.':'Replies require an OpenAI chat.';
+      !t.local?'The original folder is unavailable.':st.external?'Wait for the current turn to finish, then retry.':'This chat is read-only.';
     action.textContent=open?'Open folder':'Retry';
     action.title=open?'Open '+folder+' in a new VS Code window':'Refresh this chat';
     action.onclick=()=>open?tell('openFolder',{id:t.id}):el('refresh').click();
@@ -620,7 +685,7 @@ function controls(){
   send.textContent=stop?'':'↑';
   send.title=stop?'Stop':st.busy?'Queue follow-up (Enter)':'Send (Enter) · Shift+Enter for a new line';
   send.setAttribute('aria-label',send.title);
-  choice.disabled=st.busy||!models.length;
+  choice.disabled=st.busy||(agents.length<2&&!catalog(t).length);
   send.disabled=!!(st.waiting||st.pasting||st.listening||draft.disabled||(st.busy?!st.turnId:!content));
   draft.placeholder=st.busy?'Add a follow-up…':'Continue this chat…';
   renderQueue(st);
@@ -927,14 +992,14 @@ function article(who,text,images=[],time,questions){
     if(text.trim())box.append(node('div','caption',text));
     log.append(box);return box;
   }
-  if(!['You','Codex'].includes(who))box.append(node('span','tag',who));
+  if(!['You',agentName(chats.get(active))].includes(who))box.append(node('span','tag',who));
   if(who==='You'||who==='Changes')box.append(document.createTextNode(text));else format(box,text);
   for(const q of questions||[]){
     box.append(node('p','',q.title));
     for(const option of q.options||[])box.append(button(option,'Reply with this option',()=>quote(q.title,option),'suggestion'));
     box.append(button('Reply…','Write a response',()=>quote(q.title),'suggestion'));
   }
-  if(who==='Codex'&&text){
+  if(who===agentName(chats.get(active))&&text){
     box.append(button('','Copy response',()=>tell('copy',{id:active,text}),'copyReply'));
   }
   log.append(box);return box;
@@ -956,7 +1021,7 @@ function transcript(){
   if(st.markedOnly&&!st.messages?.some(m=>st.marks.has(m.key)))log.append(node('p','sub',st.more?'No bookmarks here. Load earlier messages.':'No bookmarked messages here.'));
   for(const live of st.live.values()){
     if(live.command){live.box=runDetails(live);log.append(live.box)}
-    else live.box=article(live.who||'Codex',live.text,live.images,live.time,live.questions);
+    else live.box=article(live.who||agentName(chats.get(active)),live.text,live.images,live.time,live.questions);
   }
   updateActivity(st);
   log.scrollTop=st.scroll??log.scrollHeight;
@@ -970,7 +1035,7 @@ function paint(){
   for(const [id,st] of state)if(st.listening&&(picker||active!==id))tell('cancelVoice',{id});
   toggleSettings(false);
   strip();el('library').hidden=!picker;el('conversation').hidden=el('composer').hidden=picker;
-  if(picker){el('queue').hidden=true;el('weekly').hidden=false;el('locked').hidden=true;contextLabel.textContent='';results();return}
+  if(picker){el('queue').hidden=true;el('locked').hidden=true;renderUsage();results();return}
   draft.value=item(active).draft;previews(item(active));choices();controls();transcript();
 }
 el('picker').onclick=()=>{storeScroll();picker=!picker||!active;paint();if(picker)el('search').focus()};
@@ -1009,9 +1074,13 @@ const shortcuts={
   settings:()=>el('preferences').click(),rename:()=>tell('rename',{id:active}),
   status:()=>{const st=item(active);st.note=[displayFolder(chats.get(active).cwd),st.tokens||'Context unavailable',el('remaining').textContent].join(' · ');controls()}
 };
+function available(key){
+  const feature={rename:'rename',plan:'plan',default:'plan',fork:'fork',permissions:'approvals'}[key];
+  return !feature||supports(active,feature);
+}
 function slashMenu(st){
   const area=el('slashes');area.replaceChildren();
-  const keys=!st.busy&&/^\/[a-z]*$/i.test(draft.value)?Object.keys(shortcuts).filter(k=>('/'+k).startsWith(draft.value.toLowerCase())):[];
+  const keys=!st.busy&&/^\/[a-z]*$/i.test(draft.value)?Object.keys(shortcuts).filter(available).filter(k=>('/'+k).startsWith(draft.value.toLowerCase())):[];
   area.hidden=!keys.length;
   for(const key of keys)area.append(button('/'+key,'/'+key,e=>{e?.stopPropagation();runShortcut(key)}));
 }
@@ -1041,7 +1110,7 @@ function start(id,st,entry){
   st.sending=entry;st.advance=false;
   st.busy=true;st.turnId=null;st.waiting=true;st.activity='Connecting…';st.note='';st.scroll=null;
   st.started=Date.now();st.markedOnly=false;
-  tell('send',{id,mode:st.mode,model:st.model,effort:st.effort,reviewer:st.reviewer,...payload(entry)});
+  tell('send',{id,mode:st.mode,model:st.model,effort:st.effort,reviewer:supports(id,'approvals')?st.reviewer:undefined,...payload(entry)});
 }
 function pause(st){
   st.advance=false;
@@ -1079,6 +1148,7 @@ function renderQueue(st){
       }else start(active,st,q);
       strip();controls();
     });
+    action.hidden=st.busy&&!supports(active,'steer');
     action.disabled=!!(q.missing||draft.disabled||st.steering||st.waiting||st.listening||(st.busy&&!st.turnId));
     const remove=button('','Remove queued follow-up',()=>{
       st.queue.splice(st.queue.indexOf(q),1);
@@ -1128,7 +1198,7 @@ el('send').onclick=()=>{
   const st=item(active);
   if(el('send').disabled)return;
   const shortcut=draft.value.trim().slice(1).toLowerCase();
-  if(!st.busy&&draft.value.startsWith('/')&&Object.hasOwn(shortcuts,shortcut)){
+  if(!st.busy&&draft.value.startsWith('/')&&Object.hasOwn(shortcuts,shortcut)&&available(shortcut)){
     runShortcut(shortcut);return;
   }
   toggleSettings(false);
@@ -1171,36 +1241,46 @@ window.addEventListener('message',e=>{
     paint();if(inArchive())fetchArchive();return;
   }
   if(m.type==='usage'||m.type==='offline'){
-    const valid=Number.isFinite(m.remaining);
-    el('remaining').textContent=valid?m.remaining+'% remaining':'Usage unavailable';
-    const date=new Date(m.reset*1000);
-    el('reset').textContent=valid&&m.reset&&Number.isFinite(date.valueOf())?'Resets '+date.toLocaleDateString(undefined,{month:'short',day:'numeric'}):'';
+    if(m.type==='offline')usageByAgent.delete(m.agent);
+    else usageByAgent.set(m.agent,m);
+    renderUsage();
     if(m.type==='usage')return;
   }
   if(m.type==='models'){
-    models=m.models;
-    for(const st of state.values()){
-      const m=models.find(x=>x.id===st.model);
-      if(!m||(st.effort&&!m.efforts.includes(st.effort)))st.model=st.effort=undefined;
+    catalogs.set(m.agent,m.models);
+    for(const [id,st] of state){
+      if(chats.get(id)?.agent!==m.agent)continue;
+      if(!st.customModel){defaults(id,st);continue}
+      const model=m.models.find(x=>x.id===st.model);
+      if(!model)st.model=undefined;
+      if(!model?.efforts.includes(st.effort))st.effort=defaultEffort(model);
     }
-    if(!picker)choices();return;
+    if(!picker&&active){choices();controls()}return;
   }
   if(m.type==='list'){
     el('refresh').title='Refresh saved chats · v'+m.version;
-    storeScroll();banner('');
+    storeScroll();banner(m.warning||'');
+    agents=m.agents;
     chats=new Map(m.items.map(t=>[t.id,t]));
     owners=new Map(m.owners||[]);
+    const layout=m.restore||{};
+    if(!ready)prefs=m.prefs||{};
+    const restoring=k=>chats.has(k)&&(!ready||m.recovered?.includes(chats.get(k).agent));
+    for(const k of layout.manualReview||[])if(restoring(k))manualReview.add(k);
+    for(const k of layout.autoReview||[])if(restoring(k))autoReview.add(k);
+    for(const [k,text] of m.drafts||[])if(restoring(k))item(k).draft=text;
+    for(const [k,rows] of m.queues||[])if(restoring(k)){
+      const st=item(k);
+      st.queue=rows.map(q=>({...q,paused:true}));
+      st.note='Restored follow-ups are paused. Check history before sending.';
+    }
+    if(ready&&m.recovered?.length){
+      for(const [saved,current] of [[layout.tabs,tabs],[layout.pins,pins]]){
+        saved?.forEach((k,i)=>{if(restoring(k)&&!current.includes(k))current.splice(i,0,k)});
+      }
+      if(!active&&restoring(layout.active))active=layout.active;
+    }
     if(!ready){
-      const layout=m.restore||{};
-      prefs=m.prefs||{};
-      for(const k of layout.manualReview||[])manualReview.add(k);
-        for(const k of layout.autoReview||[])if(chats.has(k))autoReview.add(k);
-        for(const [k,text] of m.drafts||[])if(chats.has(k))item(k).draft=text;
-        for(const [k,rows] of m.queues||[])if(chats.has(k)){
-          const st=item(k);
-          st.queue=rows.map(q=>({...q,paused:true}));
-          st.note='Restored follow-ups are paused. Check history before sending.';
-        }
       ({tabs=[],pins=[],active=null}=layout);picker=!active;
       for(const token of layout.collapsed||[])collapsed.add(token);
       // Preserve the old grouped A–Z view on upgrade, including folder grouping.
@@ -1231,7 +1311,7 @@ window.addEventListener('message',e=>{
         if(!tabs.includes(m.selectId))tabs.push(m.selectId);
         active=m.selectId;picker=false;item(active).unread=false;save();
       }else if(m.missing){
-        picker=true;banner('This chat was not found in this folder. Check your Codex account and refresh the chat list.');
+        picker=true;banner('This chat was not found in this folder. Check your agent account and refresh the chat list.');
       }
     if(active&&!picker&&!item(active).busy)request(active);
     paint();return;
@@ -1239,7 +1319,8 @@ window.addEventListener('message',e=>{
   if(m.type==='offline'||(m.type==='problem'&&!id)){
     banner(m.message);if(!ready)el('results').textContent='Use ↻ to reconnect.';
     if(m.type==='offline'){
-      for(const st of state.values()){
+      for(const [key,st] of state){
+        if(chats.get(key)?.agent!==m.agent)continue;
         if(st.busy||st.loading||st.advance){
           st.recovering=true;st.note='Connection lost. Refresh and check history before retrying.';
         }
@@ -1261,7 +1342,7 @@ window.addEventListener('message',e=>{
   if(m.type==='context'){
     st.context='Context '+Math.round(100*m.used/m.limit)+'%';
     st.tokens=m.used.toLocaleString()+' / '+m.limit.toLocaleString()+' tokens used'+(m.at?' · Last reported '+new Date(m.at).toLocaleString():'');
-    if(shown){contextLabel.textContent=st.context;contextLabel.title=st.tokens}return;
+    if(shown)renderUsage();return;
   }
   if(m.type==='question'||m.type==='answered'){
     if(m.type==='question')st.questions.push(m);
@@ -1336,7 +1417,7 @@ window.addEventListener('message',e=>{
       live.queued=false;
       if(active!==id||picker||st.live.get(m.item)!==live)return;
       const bottom=log.scrollHeight-log.scrollTop-log.clientHeight<48;
-      if(!live.box)live.box=article('Codex','',[],live.time);
+      if(!live.box)live.box=article(agentName(chats.get(id)),'',[],live.time);
       live.box.replaceChildren();format(live.box,live.text);
       if(!findBar.hidden)findMatches(false);
       updateActivity(st);
