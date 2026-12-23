@@ -133,26 +133,56 @@ function recordEdit(files,c){
     file.patch=patch.slice(0,100000);
   }
 }
+// A question is metadata on an agent message. Its reply is a separate user input.
+const opening='<send_user_message_question_reply>',closing='</send_user_message_question_reply>';
+function encodeReply(rows){
+  if(!Array.isArray(rows)||!rows.length||!rows.every(row=>typeof row.questionItemId==='string'&&
+    typeof row.question==='string'&&typeof row.answer==='string'&&row.answer.trim()))throw Error('Invalid question response.');
+  return [opening,JSON.stringify(rows),closing].join('\n');
+}
+function decodeReply(text){
+  text=text.trim();
+  if(!text.startsWith(opening)||!text.endsWith(closing))return;
+  try{
+    const data=JSON.parse(text.slice(opening.length,-closing.length)),rows=Array.isArray(data)?data:[data];
+    encodeReply(rows);
+    return rows;
+  }catch{}
+}
+function promptData(x){
+  const questions=x.questions.map((q,i)=>({...q,id:JSON.stringify(['request_user_input_async',x.id,i])}));
+  let text=x.text?.trim()||'';
+  // Only strip a trailing list when it reproduces the structured choices exactly.
+  for(const q of [...questions].reverse()){
+    const pos=text.lastIndexOf(q.title);
+    if(pos<0)continue;
+    const lines=text.slice(pos+q.title.length).split('\n').map(s=>s.trim().replace(/^(?:[-*+•]|\d+[.)])\s+/,'')).filter(Boolean);
+    if(!lines.length||JSON.stringify(lines)===JSON.stringify(q.options))text=text.slice(0,pos).trimEnd();
+  }
+  return {text:[text,...questions.map(q=>q.title)].filter(Boolean).join('\n\n'),questions};
+}
 function messages(turns){
   const rows=[];
   for(const t of turns){
     const steps=[],files=new Map(),answers=[];
     const start=rows.length;
     for(const x of t.items||[]){
-      if(x.type==='userMessage'){
+      if(x.type==='userMessage'||(x.type==='steeringUserMessage'&&(x.status==='accepted'||x.steerAcknowledged))){
         const images=[],parts=[];
-        for(const y of x.content){
+        for(const y of x.content||[]){
           if(y.type==='image'||y.type==='localImage'){
             if(typeof y.url==='string'&&/^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/]+=*$/i.test(y.url))images.push(y.url);
             else parts.push('Image unavailable in saved history');
           }else if(y.type==='text')parts.push(y.text||'');
           else parts.push(y.text||y.name||'['+y.type+']');
         }
-        rows.push({who:'You',text:parts.filter(Boolean).join('\n'),images,time:x.createdAt??t.startedAt});
+        const text=parts.filter(Boolean).join('\n'),replies=decodeReply(text);
+        if(replies)rows.push(...answers.splice(0));
+        rows.push({who:'You',text:replies?replies.map(r=>r.question+'\n'+r.answer).join('\n\n'):text,replies,images,time:x.createdAt??t.startedAt});
       }
       if(x.type==='agentMessage'&&(x.text||x.questions?.length)){
         if(x.phase==='commentary'&&!x.questions?.length)steps.push({text:x.text});
-        else answers.push({who:'Codex',text:x.text||'',questions:x.questions,time:x.createdAt??t.completedAt});
+        else answers.push({who:'Codex',...(x.questions?.length?{...promptData(x),pendingQuestions:t.status==='inProgress'}:{text:x.text||''}),time:x.createdAt??t.completedAt});
       }
       if(x.type==='plan'&&x.text)answers.push({who:'Codex',text:x.text,time:t.completedAt});
       if(x.type==='commandExecution'){
@@ -201,4 +231,4 @@ async function history(server,id,limit){
   }
   return {messages:messages(turns),more,active:turns.at(-1)?.status==='inProgress'};
 }
-module.exports={Server,findBinary,list,history,visible,info,messages};
+module.exports={promptData,encodeReply,Server,findBinary,list,history,visible,info,messages};

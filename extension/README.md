@@ -54,7 +54,10 @@ Agent Tabs lets you read chats across workspaces. To keep commands and edits in 
 
 - Select conversation text and click **Reply to selection** to insert a quotation. On a queued row, use the pencil to edit in place, then Save or Enter. Escape cancels. Arrows reorder pending rows.
 - Type **/** for the local command menu. Use **/plan** and **/default** to switch modes for subsequent turns, **/new** or **/fork** for chats, **/model**, **/permissions** and **/settings** for controls, **/rename** for the title and **/status** for usage. Enter a command on its own.
-- For an interactive question choose an option or write an answer, then Submit or Skip. Questions included in a response can also be quoted into a draft. These controls never approve commands or edits.
+- Long messages you send collapse after 14 lines. Choose **Show more** to expand them or open Find to search the full text. Hover over a reply or use Tab to reach its copy and bookmark controls.
+- Question times appear inline when available. The empty composer uses one row while a question is open. Weekly usage and context stay visible when available.
+- Questions appear in a card above the composer. Click a numbered choice to answer immediately, or type a custom response and press Enter or **Send**. For a group of questions the last step sends the answers together. **Skip** leaves a question unanswered. **×** dismisses the group. Neither action approves commands or edits.
+- **Awaiting response** means the agent requested a blocking answer. **Question** means it can continue working. Agent Tabs sends an asynchronous answer into the running turn or as a follow-up if the turn has finished. The card keeps its own draft across tab switches. Answered questions appear as quoted replies in history. Old history does not reopen question cards.
 - Expand command rows to inspect available output, limited to the last 32,000 characters per command. **Open diff** compares recorded before and after hunks in a read-only VS Code diff. It omits unchanged regions outside recorded hunks. Repeated edits are shown in sequence.
 
 ### Conversation details

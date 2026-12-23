@@ -685,6 +685,13 @@ function stubTurn(){
     place('- hello');field.selectionStart=2;assert(!newline());
     showRows([{who:'You',text:'- first\n* next\n~~~\n- code\n~~~'}]);
     assert(get('log').textContent.includes('• first\n• next\n~~~\n- code'));
+    const long={who:'You',key:'long',text:Array.from({length:18},(_,i)=>'Line '+i).join('\n')};
+    showRows([long]);
+    const fold=()=>walk(get('log')).find(n=>n.className==='foldMessage');
+    assert(!fold().hidden);fold().click();assert.equal(fold()['aria-expanded'],'true');
+    showRows([long]);assert.equal(fold().textContent,'Show less ⌃');
+    fold().click();assert.equal(fold()['aria-expanded'],'false');
+    assert(get('log').textContent.includes('Line 17'));
     place(original);
     console.log('Typed bullets, numbered lists, indentation, list exit, selections, fences and history passed');
   }
@@ -743,10 +750,10 @@ function stubTurn(){
   const pendingQuestion=fake.notify('item/tool/requestUserInput',{threadId:'0',turnId:'abc',questions:[
     {id:'q',question:'Choose one',options:[{label:'First',description:'Example'}]},
     {id:'more',question:'Additional information'}]});
-  get('questions').children[1].click();
+  get('questions').children[2].click();
   tab(1).click();assert(get('questions').hidden);tab(0).click();
-  const field=get('questions').children[4];field.value='Example reply';field.oninput();
-  get('questions').children.at(-1).click();
+  const field=walk(get('questions')).find(n=>n.tagName==='input');field.value='Example reply';field.oninput();
+  get('questions').children.at(-1).children.at(-1).click();
   const answers=await pendingQuestion;
   assert.equal(answers.q.answers[0],'First');assert.equal(answers.more.answers[0],'Example reply');
   assert(get('questions').hidden);
@@ -783,6 +790,43 @@ function stubTurn(){
   assert(!get('log').textContent.includes('[image]'));
   assert.equal(get('previews').children.length,0);
   console.log('Screenshot previews, removal, tab isolation, retry, text paste and image-only send passed');
+  {
+    const prompt={type:'agentMessage',id:'call_test',text:'Which label?\n\n- Alpha\n- Bravo',
+      questions:[{title:'Which label?',options:['Alpha','Bravo']}]};
+    const ask=item=>fake.notify('item/completed',{threadId:'0',turnId:'abc',item});
+    const choice=()=>walk(get('questions')).find(n=>n.className==='answerChoice');
+    const custom=()=>walk(get('questions')).find(n=>n.tagName==='input');
+    type('Separate draft');ask(prompt);
+    assert(!choice().title);assert.equal(choice()['aria-label'],'Alpha');
+    assert.equal(activity(),'Thinking');
+    assert(!get('weekly').hidden);
+    assert(walk(get('log')).some(n=>n.className==='questionTime'&&n.textContent));
+    assert(walk(get('questions')).some(n=>n.className==='questionIcon'));
+    assert(!get('questions').hidden);
+    assert.equal(get('log').textContent.split('Which label?').length,2);
+    assert(!get('log').textContent.includes('Bravo'));
+    fake.rejectSteer=true;choice().click();
+    await wait(()=>get('notice').textContent.includes('Answer delivery failed'));
+    assert(!get('questions').hidden);fake.rejectSteer=false;
+    choice().click();await wait(()=>get('questions').hidden);
+    const raw=fake.steers.at(-1)[0].text;
+    assert.equal(raw,serverModule.encodeReply([{questionItemId:'["request_user_input_async","call_test",0]',question:'Which label?',answer:'Alpha'}]));
+    assert.equal(get('draft').value,'Separate draft');
+    assert(get('log').textContent.includes('Alpha'));
+    const history=serverModule.messages([{items:[prompt,{type:'userMessage',content:[{type:'text',text:raw}]}]}]);
+    assert.equal(history[0].text,'Which label?');assert.equal(history[1].replies[0].answer,'Alpha');
+    ask(prompt);assert(get('questions').hidden);
+    ask({...prompt,id:'call_multi',questions:[...prompt.questions,{title:'Other?',options:null}]});
+    choice().click();custom().value='Typed response';custom().oninput();
+    tab(1).click();tab(0).click();assert.equal(custom().value,'Typed response');
+    get('questions').children.at(-1).children.at(-1).click();
+    await wait(()=>get('questions').hidden);
+    assert(fake.steers.at(-1)[0].text.includes('Typed response'));
+    ask({...prompt,id:'skip'});walk(get('questions')).find(n=>n.className==='skipQuestion').click();
+    assert(get('questions').hidden);assert.equal(fake.steers.length,3);
+    delete fake.steers;type('');
+    console.log('Question cards, immediate steering, failed delivery, custom answers, skip and quoted history passed');
+  }
   {
   const rows=()=>get('queue').children;
   const action=i=>rows()[i].children[1].click();
@@ -847,8 +891,7 @@ function stubTurn(){
   assert.equal(get('model').value,'test');
   get('newChat').click();await wait(()=>storage.active==='7'&&!get('draft').disabled);
   sendToUI({data:{type:'history',id:'7',messages:[{who:'Codex',text:'Example',questions:[{title:'Choose one',options:['Option 1']}]}]}});
-  walk(get('log')).find(n=>n.className==='suggestion').click();
-  assert.equal(get('draft').value,'> Choose one\n\nOption 1');
+  assert(get('questions').hidden);assert(!get('log').textContent.includes('Option 1'));
   get('tabs').scrollWidth=600;get('tabs').clientWidth=200;get('tabs').scrollLeft=0;
   get('tabs').onwheel({deltaY:80,preventDefault(){}});assert.equal(get('tabs').scrollLeft,80);
   sample[2].name='External change';await listeners.at(-1)({type:'poll'});
@@ -1018,6 +1061,18 @@ function stubTurn(){
   fake.notify('turn/completed',{threadId:'0',turn:{id:'abc',status:'completed'}});
   await wait(()=>!get('choice').disabled);
   assert.equal(sent,before+1);
+  fake.notify('item/completed',{threadId:'0',item:{type:'agentMessage',id:'late',questions:[{title:'Still there?',options:['Yes']}]}});
+  assert(get('questions').hidden);
+  type('Start test');get('send').click();await wait(()=>get('send').title==='Stop');
+  fake.notify('item/completed',{threadId:'0',turnId:'abc',item:{type:'agentMessage',id:'late',questions:[{title:'Still there?',options:['Yes']}]}});
+  fake.notify('turn/completed',{threadId:'0',turn:{id:'abc',status:'completed'}});
+  await wait(()=>!get('choice').disabled&&!get('questions').hidden);
+  type('Keep this draft');
+  get('questions').children[2].click();
+  await wait(()=>get('questions').hidden&&sent===before+3);
+  assert(fake.lastInput[0].text.includes('send_user_message_question_reply'));
+  assert.equal(get('draft').value,'Keep this draft');
+  console.log('Late question answer sent as a follow-up with draft preserved');
   console.log('Two agents with identical chat and turn IDs, isolated defaults, drafts, queue, streaming and disconnect passed');
  }finally{ctx.subscriptions[0].dispose()}
 })().catch(e=>{console.error(e);process.exitCode=1})

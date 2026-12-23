@@ -102,7 +102,7 @@ function activate(ctx,adapters=[codex]){
     if(!recording)return;
     const {child,id}=recording;recording=null;child.kill();post('voice',{id});
   }
-  async function dictate(id){
+  async function dictate(id,questionKey){
     checkLocal();
     if(recording){stopVoice();return}
     if(process.platform!=='win32')throw Error('Voice typing requires Windows.');
@@ -117,7 +117,7 @@ function activate(ctx,adapters=[codex]){
         if(recording?.child!==child)return;
         recording=null;
         const text=err?'':Buffer.from(out.trim(),'base64').toString('utf8');
-        post('voice',{id,text,message:err?'Dictation stopped. Check Windows microphone permissions and speech language.':text?'':'No speech detected. Try again.'});
+        post('voice',{id,questionKey,text,message:err?'Dictation stopped. Check Windows microphone permissions and speech language.':text?'':'No speech detected. Try again.'});
       });
     recording={child,id};post('voice',{id,listening:true});
   }
@@ -261,7 +261,7 @@ function activate(ctx,adapters=[codex]){
         return result;
       }catch(e){
         if(!/already has an active writer/i.test(e.message))throw e;
-        if(attempt===3)throw Error('Another window or agent session has this chat open. Finish any active work, switch away from the Agents sidebar there or close that session, then try again.');
+        if(attempt===3)throw Error('Another window or agent session has this chat open. Finish the turn there and close that chat or switch away from Agents. Then retry here. Your message was not sent.');
         await new Promise(resolve=>setTimeout(resolve,300*(attempt+1)));
       }
     }
@@ -692,6 +692,7 @@ function activate(ctx,adapters=[codex]){
       if(p.item&&task.completed.has(p.item))return;
       task.completed.add(p.item);
     }
+    if(method==='suggestions')notify(id,'Question available');
     if(['activity','output','delta','command','suggestions','notice'].includes(method))post(method,{...p,id});
     if(method==='completed'&&(!task.turnId||task.turnId===p.turnId)){
       cancelReviews(id);
@@ -725,9 +726,9 @@ function activate(ctx,adapters=[codex]){
     for(const file of files)attachments.get(id)?.delete(file.path);
     post('attachments',{id,files:[...(attachments.get(id)?.values()||[])]});
   }
-  async function steer({id,turnId,text,paths=[],images=[],queueKey}){
+  async function steer({id,turnId,text,paths=[],images=[],queueKey,replies}){
     const task=running.get(id),s=task&&owner(id).connection;
-    if(task?.steering)return;
+    if(task?.steering)return post('steerFailed',{id,turnId,message:'Another response is being sent. Try again.'});
     if(task)task.steering=queueKey||true;
     try{
       const verify=()=>{
@@ -743,16 +744,16 @@ function activate(ctx,adapters=[codex]){
       if(!supports(id,'steer'))throw Error('This agent cannot steer an active turn.');
       if(!text.trim()&&!files.length&&!images.length)throw Error('Enter a follow-up first.');
       verify();
-      const reply=await s.steer(id,turnId,input);
+      const reply=await s.steer(id,turnId,{...input,replies});
       if(reply.turnId!==turnId)throw Error('Unexpected turn response. Check history before retrying.');
-      acceptedInput(id,queueKey,text);
+      if(!replies)acceptedInput(id,queueKey,text);
       post('steered',{id,turnId,text,files});
       consumeFiles(id,files);
     }catch(e){
       post('steerFailed',{id,turnId,message:'Could not steer · '+e.message});
     }finally{if(task)task.steering=false}
   }
-  async function send(id,text,model,effort,reviewer,paths=[],images=[],mode,queueKey){
+  async function send(id,text,model,effort,reviewer,paths=[],images=[],mode,queueKey,replies){
     if(moving.has(id))return post('rejected',{id,text,message:'Wait for the chat update to finish.'});
     const t=threads.get(id);
     if(running.has(id))return post('activity',{id,text:'Already working…'});
@@ -808,13 +809,13 @@ function activate(ctx,adapters=[codex]){
         task.accept=null;
         task.accepted=true;
         t.empty=false;
-        acceptedInput(id,queueKey,text);
+        if(!replies)acceptedInput(id,queueKey,text);
         freshChats.delete(id);
         scheduleRelease();
-        post('sent',{id,text,files,turnId:task.turnId});
+        post('sent',{id,text,files,replies,turnId:task.turnId});
         consumeFiles(id,files);
       };
-      const reply=await s.start(id,cwd,overrides,input);
+      const reply=await s.start(id,cwd,overrides,{...input,replies});
       if(!reply.turnId||(task.turnId&&task.turnId!==reply.turnId))throw Error('Unexpected turn response. Check history before retrying.');
       task.turnId=reply.turnId;
       if(running.get(id)===task)task.accept?.();
@@ -892,7 +893,7 @@ function activate(ctx,adapters=[codex]){
       const lines=[];
       for(const row of page.rows){
         if(!['You',s.entry.agent.name].includes(row.who))continue;
-        lines.push('## '+row.who,row.text,...(row.questions||[]).map(q=>q.title));
+        lines.push('## '+row.who,row.text);
         if(row.images?.length)lines.push('_'+row.images.length+' image attachment(s) omitted._');
       }
       pages.unshift(lines.join('\n\n'));
@@ -1035,7 +1036,7 @@ function activate(ctx,adapters=[codex]){
           sort:['title','recent','agent'].includes(m.sort)?m.sort:'groups'});
     }
     if(m.type==='steer'&&typeof m.text==='string')return steer(m);
-    if(m.type==='send'&&typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths,m.images,m.mode,m.queueKey);
+    if(m.type==='send'&&typeof m.text==='string')return send(id,m.text,m.model,m.effort,m.reviewer,m.paths,m.images,m.mode,m.queueKey,m.replies);
     if(!threads.has(id))return;
     if(['rename','export'].includes(m.type)&&!supports(id,m.type))throw Error('This agent does not support '+m.type+'.');
     if(['attach','drop','dropCopies'].includes(m.type)&&!supports(id,'attachments'))throw Error('Attachments unavailable for this agent.');
@@ -1077,7 +1078,7 @@ function activate(ctx,adapters=[codex]){
       }
       case 'attach':return attach(id,m.folder===true);
       case 'remove':if(attachments.get(id)?.delete(m.path))discardCopy(m.path);break;
-      case 'voice':return dictate(id);
+      case 'voice':return dictate(id,m.questionKey);
       case 'cancelVoice':if(recording?.id===id)stopVoice();break;
       case 'file':{
         checkLocal();

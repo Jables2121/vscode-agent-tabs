@@ -2,6 +2,8 @@
 
 Versions 0.1.0 through 0.1.27 were reconstructed from retained VSIX packages. Each snapshot preserves the shipped extension files. Commit dates record the import. The current build scripts, tests and development documentation are included at the end of the history.
 
+- **0.2.2** — Compact question cards and message spacing, keep usage visible, add question times and fold long prompts.
+- **0.2.1** — Show interactive question cards, send structured replies during or after a turn, and display quoted answers without duplicate choices.
 - **0.2.0** — Isolate agent connections, chat state and defaults. Show controls based on agent capabilities. Preserve existing Codex chat keys and test concurrent agents offline.
 - **0.1.39** — Show the active model in the picker and reset reasoning to a supported default when changing models.
 - **0.1.38** — Wrap Codex connections and chat operations in an adapter. Add agent grouping, agent-specific usage and open actions, and linked model and reasoning dropdowns.

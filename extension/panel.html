@@ -16,7 +16,7 @@
 <label>Default agent<select id="defaultAgent"></select></label>
 <label>Default model<select id="defaultModel"></select></label>
 <label>Reasoning<select id="defaultEffort"></select></label>
-<label id="reviewLabel">Default approval<select id="defaultReview"><option value="user">Ask for approval</option><option value="auto_review">Approve for me</option></select></label>
+<label id="defaultReviewLabel">Default approval<select id="defaultReview"><option value="user">Ask for approval</option><option value="auto_review">Approve for me</option></select></label>
 <label><input id="autoRefresh" type="checkbox"> Refresh idle chats every minute</label>
 <label><input id="notify" type="checkbox"> Notify me about background chats</label>
 <label><input id="protectPins" type="checkbox"> Keep pinned tabs during bulk close</label>
@@ -46,7 +46,7 @@
 <button id="jump" hidden title="Jump to bottom" aria-label="Jump to bottom">↓</button>
 </div>
 <div id="notice" role="status" hidden></div>
-<div id="questions" hidden></div>
+<div id="questions" role="region" aria-label="Question" hidden></div>
 <div id="review" role="region" aria-label="Approval request" hidden>
 <div id="reviewBody">
 <strong id="reviewTitle"></strong>

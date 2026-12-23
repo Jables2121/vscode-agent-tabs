@@ -1,5 +1,5 @@
 'use strict';
-const {Server,findBinary,list,history,messages}=require('./server');
+const {encodeReply,promptData,Server,findBinary,list,history,messages}=require('./server');
 const extensionId='openai.chatgpt';
 const agent={id:'codex',name:'Codex',canOpen:true,
   archiveWarning:' Codex may also archive its subagent chats.',
@@ -74,7 +74,10 @@ function normalize(emit,method,p){
         send('command',{item:item.id,command:item.command,output:item.aggregatedOutput?.slice(-32000),
           exit:item.exitCode,failed:item.status==='failed'||(typeof item.exitCode==='number'&&item.exitCode!==0)});
       }else if(['fileChange','webSearch','mcpToolCall','agentMessage'].includes(item?.type)){
-        if(item.questions?.length)send('suggestions',{item:item.id,text:item.text,items:item.questions});
+        if(item.questions?.length){
+          const {text,questions}=promptData(item);
+          send('suggestions',{item:item.id,text,items:questions,time:item.createdAt});
+        }
         send('activity',{text:item.phase==='final_answer'?'':'Thinking'});
       }
       break;
@@ -82,7 +85,8 @@ function normalize(emit,method,p){
   }
 }
 
-function encode({text,files,images}){
+function encode({text,files,images,replies}){
+    if(replies)text=encodeReply(replies);
     const refs=files.filter(x=>!x.image).map(x=>JSON.stringify(x.path));
     const prompt=refs.length?text+'\n\nReferenced files and folders:\n'+refs.join('\n'):text;
     const input=prompt.trim()?[{type:'text',text:prompt,text_elements:[]}]:[];

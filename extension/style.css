@@ -73,10 +73,22 @@ input{flex:1}
 #prefs label{display:block;margin:12px 0}
 #prefs select{display:block;width:100%;margin-top:4px}
 #savePrefs,#questions .primary,#plan{background:var(--accent);color:var(--vscode-button-foreground)}
-#questions{margin:6px 12px;max-height:36vh;overflow:auto;background:var(--box);border:1px solid var(--border);border-radius:14px;padding:12px}
-#questions button,.suggestion{white-space:normal;text-align:left}
-#questions input{width:100%;border:1px solid var(--border);margin-block:6px}
-#questions button[aria-pressed=true]{background:var(--hover);outline:1px solid var(--accent)}
+#questions{flex:none;margin:6px 8px;max-height:38vh;overflow:auto;background:var(--box);border:1px solid color-mix(in srgb,var(--text) 10%,transparent);border-radius:20px;padding:12px 16px;font-size:12px;overflow-wrap:anywhere}
+.questionHeader,.questionFooter,.answerChoice{display:flex;align-items:center;gap:8px}
+.questionHeader,.questionFooter,.quotedQuestion{color:var(--dim)}
+.questionHeader button{margin-left:auto;padding:3px 6px;font-size:15px}
+.questionTitle{font-weight:600;margin:9px 0}
+.questionTitle p{margin:0}
+.answerChoice{width:100%;min-height:36px;text-align:left;white-space:normal;padding:6px 0;font-weight:600;border-radius:7px}
+.answerNumber{flex:none;width:20px;height:20px;line-height:18px;text-align:center;background:var(--hover);border:1px solid var(--border);border-radius:4px;color:var(--dim);font-size:11px;font-weight:400}
+.answerChoice:hover .answerNumber{color:var(--text);border-color:var(--accent)}
+.questionFooter{margin-top:8px;gap:6px}
+#questions .questionFooter input{flex:1;border:0;background:transparent;color:var(--text);padding:6px 3px}
+.questionFooter button{border-radius:16px;font-weight:600}
+.questionFooter svg{display:block;width:15px;height:15px}
+.skipQuestion{border:1px solid var(--border)}
+.quotedQuestion{margin-bottom:5px}
+.quotedQuestion:not(:first-child){margin-top:10px}
 #context{margin-left:6px;color:var(--dim)}
 #slashes{bottom:100%;z-index:3}
 .run pre{white-space:pre-wrap;overflow:auto;max-height:28vh;user-select:text}
@@ -107,12 +119,17 @@ input{flex:1}
 .messageTools,.copyReply{display:inline-flex;align-items:center;vertical-align:middle;gap:4px;color:var(--dim);margin:0}
 .messageTools button{padding:2px 5px;font-size:12px}
 .you .messageTools{display:flex;justify-content:flex-end;position:absolute;right:6px;top:100%;white-space:nowrap}
-article.you{position:relative}
+.copyReply,article:not(.you) .messageTools{position:absolute;top:100%;height:20px;padding-block:0;z-index:1}
+.copyReply{left:0}
+article:not(.you) .messageTools{left:26px}
+article:has(>.copyReply)>p:last-of-type{margin-bottom:0}
 .flag::before{content:'⚐';font-size:15px}
 .flag.marked::before{content:'⚑';color:var(--vscode-focusBorder)}
-@media(hover:hover){article:not(:hover,:focus-within) .messageTools button:not(.marked){opacity:.45}}
+@media(hover:hover){
+  article:not(:hover,:focus-within) .copyReply,article:not(:hover,:focus-within) .messageTools button:not(.marked){opacity:0}
+}
 #log{overflow:auto;flex:1;padding:6px 15px 12px;overflow-wrap:anywhere;scrollbar-gutter:stable}
-article{margin:20px auto;line-height:1.58}
+article{position:relative;margin:18px auto;line-height:1.58}
 .you,.changes{white-space:pre-wrap}
 article p{margin:.75em 0}
 article :is(h1,h2,h3,h4,h5,h6){margin:1.3em 0 .5em;line-height:1.35;font-size:1.05em;font-weight:600}
@@ -130,7 +147,7 @@ a,.file{display:inline;white-space:normal;overflow-wrap:anywhere;padding:0;text-
 a:hover,.file:hover{text-decoration:underline;background:none}
 .codeblock{background:var(--vscode-textCodeBlock-background,var(--box));border:1px solid var(--border);border-radius:10px;overflow:hidden;margin:10px 0}
 .language{color:var(--dim);padding:6px 12px;font-size:.9em;border-bottom:1px solid var(--border)}
-article.you{background:var(--box);border-radius:20px;padding:10px 16px;width:fit-content;max-width:88%;margin:40px 0 40px auto;text-align:left}
+article.you{background:var(--box);border-radius:20px;padding:10px 16px;width:fit-content;max-width:88%;margin:26px 0 32px auto;text-align:left}
 article.you:first-child{margin-top:14px}
 article.you.illustrated{padding:0;background:transparent}
 .gallery{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:7px}
@@ -226,8 +243,6 @@ footer{padding-left:0;gap:2px}
 .editFile:has(.nativeDiff){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
 .editFile .patch{grid-column:1/-1;grid-row:2}
 .nativeDiff{grid-column:2;grid-row:1;font-size:11px;color:var(--dim);margin-right:5px}
-#questions strong{display:block;margin-top:6px}
-#questions button:not(.primary){margin-right:4px}
 #quote,#plan{font-size:12px;margin:1px 5px}
 @media(max-width:390px){.queued button{padding-inline:4px}.queued{gap:1px}}
 #queue:not([hidden])+#weekly{margin-top:0;border-radius:0}
@@ -243,3 +258,23 @@ footer{padding-left:0;gap:2px}
 #send.stop::before{content:'';width:9px;height:9px;border-radius:1px;background:currentColor}
 #send:hover:not(:disabled){background:var(--vscode-button-hoverBackground,var(--accent))}
 #status{font-size:11px}
+/* Question cards keep the quota bar and use the compact composer until typing. */
+body:has(#questions:not([hidden])) #composer:has(#draft:placeholder-shown):not(:has(#plan:not([hidden]),#quote:not([hidden]),#status:not(:empty),#files:not(:empty),#previews:not(:empty))){
+  display:flex;align-items:center;padding:5px 8px;gap:3px;
+  footer{display:contents}
+  #draft{flex:1;width:auto;min-height:28px;height:28px;padding:4px}
+  #add{order:-1}
+  #approval:disabled{display:none}
+  #choice{max-width:32%}
+}
+.questionIcon,.pencilIcon{width:15px;height:15px;background:currentColor;flex:none}
+.questionIcon{mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round'%3E%3Cpath d='M4 14a7.5 7.5 0 1 1 3 2.8L2.6 18zM8 8a2 2 0 1 1 3 1.7Q10 10 10 11M10 13.6v.1'/%3E%3C/svg%3E") center/contain no-repeat}
+.pencilIcon{mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.4' stroke-linejoin='round'%3E%3Cpath d='M2 18l1-4L14 3a2.12 2.12 0 0 1 3 3L6 17zM12 5l3 3'/%3E%3C/svg%3E") center/contain no-repeat}
+.questionTime{margin-inline-start:5px;font-size:11px;color:var(--dim);white-space:nowrap}
+.questionMessage p:last-of-type{margin-bottom:0}
+article.questionMessage+article.you{margin-top:16px}
+article.questionMessage+.activity{margin-top:12px}
+.userViewport:not(.expanded){max-height:14lh;overflow:hidden}
+.foldMessage{display:block;color:var(--dim);padding:4px 0 0;margin-top:4px}
+body:has(#findBar:not([hidden])) .userViewport{max-height:none}
+body:has(#findBar:not([hidden])) .foldMessage{display:none}
