@@ -1,13 +1,27 @@
 # Agent Tabs
 
-Manage local Codex conversations in the **Agents** sidebar in VS Code. Agent Tabs is an independent extension. Codex is currently the only supported provider.
+Keep multiple Codex conversations open in the **Agents** sidebar in VS Code. Switch between projects without losing a draft, pin frequent chats and see which tabs need a reply.
 
-## Getting started
+Agent Tabs is an independent project. It is not affiliated with or endorsed by OpenAI. Codex is currently the only supported provider.
 
-1. Install desktop VS Code 1.106 or newer and the official OpenAI Codex extension. Sign in with ChatGPT.
-2. From the checkout root run `node build.cjs` with Node.js 20+ or `.\Build.cmd` on Windows. No dependency installation is required.
-3. In VS Code run **Extensions: Install from VSIX...** and select the package in `dist`. Reload the window when ready.
-4. Open a trusted local folder and run **Agent Tabs: Open Sidebar**.
+| Find a conversation | Answer a question |
+| --- | --- |
+| ![Chats grouped by title prefix with three open tabs](docs/chats.png) | ![A mobile navigation question with three choices and a custom reply field](docs/question.png) |
+
+These previews use the extension's sidebar with fictional conversations and sample usage data.
+
+## Install from a VSIX
+
+1. Install desktop VS Code 1.106 or newer and the [official OpenAI Codex extension](https://marketplace.visualstudio.com/items?itemName=openai.chatgpt). Sign in with your own ChatGPT account and check that Codex works.
+2. If you received an `Agent-Tabs-*.vsix` file from a trusted source, use it directly. If you downloaded the source instead, follow the build instructions below.
+3. Open the Command Palette with **Ctrl+Shift+P** or **Cmd+Shift+P**. Run **Extensions: Install from VSIX...** and select the file. Reload the window if prompted.
+4. Open a trusted local folder and run **Agent Tabs: Open Sidebar**. Select a chat or click **+** to start one. Middle-click a second chat to open it in the background.
+
+Keep the official Codex extension installed and enabled. Agent Tabs uses its bundled executable and your existing sign-in. Your plan limits still apply. The VSIX contains no conversations or account credentials. Renaming or archiving a chat affects the same conversation in Codex.
+
+## Build from source
+
+Download and extract the repository or clone it. In the folder containing `build.cjs`, run `node build.cjs` with Node.js 20+ or `.\Build.cmd` on Windows with VS Code installed. The build runs offline tests and creates the VSIX in `dist`. No npm install is needed.
 
 ## Features
 

@@ -1,6 +1,8 @@
 # Agent Tabs
 
-Free, independent preview for desktop VS Code 1.106+ and the official OpenAI Codex extension. No paid tiers, npm install, path setting, account migration or separate API key. ChatGPT plan limits still apply when you send a message.
+Agent Tabs is a free, independent extension for desktop VS Code 1.106+. It is not affiliated with or endorsed by OpenAI.
+
+Keep the official OpenAI Codex extension enabled and sign in with your own ChatGPT account. Open a trusted local folder, run **Agent Tabs: Open Sidebar** from the Command Palette and select a conversation or click **+**. Your ChatGPT plan limits still apply.
 
 ## Agent preferences
 
