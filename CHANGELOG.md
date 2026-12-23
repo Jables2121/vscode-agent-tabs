@@ -2,6 +2,7 @@
 
 Versions 0.1.0 through 0.1.27 were reconstructed from retained VSIX packages. Each snapshot preserves the shipped extension files. Commit dates record the import. The current build scripts, tests and development documentation are included at the end of the history.
 
+- **0.1.37** — Recognize Linux /home aliases to /var/home for workspace checks and file links. Hide the Windows microphone on other platforms.
 - **0.1.36** — Separate Groups, A–Z and Recent views. Add clearer dividers, shorten grouped titles and remember collapsed groups per workspace.
 - **0.1.35** — Restore queued follow-ups in a paused state, recover active chat controls and reconnect after interruptions. Prevent duplicate draft text, stale command output, abandoned chat locks and blocked workspace retries.
 - **0.1.34** — Keep Add to workspace on one line and flag open custom editors before requesting a workspace restart.

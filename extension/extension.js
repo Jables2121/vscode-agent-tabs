@@ -16,11 +16,18 @@ try {
 } finally {$engine.Dispose()}
 `;
 const {Server,findBinary,list,history,messages}=require('./server');
+// Atomic Fedora systems alias /home to /var/home. Keep project symlinks
+// unresolved here so checkRoots and file links still check both paths.
+const varHome=(()=>{
+  if(process.platform!=='linux')return false;
+  try{return fs.realpathSync.native('/home')==='/var/home'}catch{return false}
+})();
 function localPath(value){
   if(typeof value!=='string'||!path.isAbsolute(value))return '';
   // Windows may return a verbatim drive prefix from a canonicalized thread path.
   if(process.platform==='win32')value=value.replace(/^\\\\\?\\(?=[a-z]:\\)/i,'');
-  return path.resolve(value);
+  const resolved=path.resolve(value);
+  return varHome&&(resolved==='/home'||resolved.startsWith('/home/'))?'/var'+resolved:resolved;
 }
 function sameFolder(a,b){
   const left=localPath(a),right=localPath(b);
@@ -33,7 +40,7 @@ function validUsage(value){
 async function savedUsage(thread,home=process.env.CODEX_HOME||path.join(require('node:os').homedir(),'.codex')){
   const file=localPath(thread.path);
   if(!file||!/^[a-f0-9-]{36}$/i.test(thread.id)||!path.basename(file).endsWith('-'+thread.id+'.jsonl'))return;
-  const root=path.join(home,'sessions');
+  const root=localPath(path.resolve(home,'sessions'));
   const inside=(dir,name)=>/^\d{4}\/\d{2}\/\d{2}\/rollout-[^/]+\.jsonl$/.test(path.relative(dir,name).replaceAll('\\','/'));
   if(!inside(root,file)||/^[\\/]{2}/.test(file))return;
   let handle;
@@ -1094,8 +1101,12 @@ function activate(ctx){
         const target=m.citation===true?m.href:decodeURIComponent(m.href.split('#')[0]);
         if(!target||/^[\\/]{2}|[\x00-\x1f]/.test(target)||target.replace(/^[a-z]:(?=[\\/])/i,'').includes(':'))throw Error('Unsupported file link.');
         const file=path.resolve(cwd,target);
-        const inside=p=>inProject(p)||(sameFolder(confirmed.get(id),cwd)&&
-          !/^\.\.(?:[\\/]|$)/.test(path.relative(cwd,p))&&!path.isAbsolute(path.relative(cwd,p)));
+        const inside=p=>{
+          if(inProject(p))return true;
+          if(!sameFolder(confirmed.get(id),cwd))return false;
+          const relative=path.relative(localPath(cwd),localPath(p));
+          return relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative);
+        };
         if(!inside(file))throw Error('Link is outside the workspace.');
         const real=await fs.promises.realpath(file).catch(e=>{
           if(e.code==='ENOENT')throw Error('File not found: '+file);
@@ -1160,7 +1171,8 @@ function activate(ctx){
           }
           view=undefined;scheduleRelease();
         }});
-        w.html=resource('panel.html').replaceAll('NONCE',nonce).replace('/*CSS*/',()=>resource('style.css')).replace('/*JS*/',()=>resource('marked.min.js')+'\n;'+resource('panel.js'));
+        w.html=resource('panel.html').replace('MIC_VISIBILITY',process.platform==='win32'?'':'hidden')
+          .replaceAll('NONCE',nonce).replace('/*CSS*/',()=>resource('style.css')).replace('/*JS*/',()=>resource('marked.min.js')+'\n;'+resource('panel.js'));
       }
     },{webviewOptions:{retainContextWhenHidden:true}})
   );
@@ -1168,4 +1180,4 @@ function activate(ctx){
   // Focusing a view can itself wait for activation to finish.
   void checkDestination();
 }
-module.exports={activate,savedUsage};
+module.exports={activate,savedUsage,localPath,sameFolder};

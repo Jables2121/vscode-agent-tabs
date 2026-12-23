@@ -21,7 +21,7 @@ See the [full feature and shortcut guide](extension/README.md), [release history
 
 ## Using another computer
 
-The checkout contains source code. Conversations, sign-in details, drafts and preferences stay local. On Bazzite, build with Node.js and select the VSIX inside the VS Code Flatpak. Make sure Codex works in that installation and the project folder is accessible to it. Flatpak support is unverified. Built-in voice dictation uses Windows speech recognition.
+The checkout contains source code. Conversations, sign-in details, drafts and preferences stay local. On Bazzite, build with Node.js and select the VSIX inside the VS Code Flatpak. Make sure Codex works in that installation and the project folder is accessible to it. On Bazzite, Agent Tabs recognizes /home when it resolves to /var/home. The VS Code Flatpak can block the user namespaces required by the Codex Linux sandbox even when the sidebar connects successfully. Built-in voice dictation uses Windows speech recognition.
 
 ## Development
 

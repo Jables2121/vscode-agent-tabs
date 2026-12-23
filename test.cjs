@@ -135,6 +135,16 @@ const vs={
 const Module=require('module'),load=Module._load;
 Module._load=function(id,...args){return id==='vscode'?vs:load.call(this,id,...args)};
 const ext=require('./extension/extension');Module._load=load;
+if(process.platform==='linux'){
+  const alias=fs.existsSync('/home')&&fs.realpathSync.native('/home')==='/var/home';
+  assert.equal(ext.sameFolder('/home/user/project','/var/home/user/project'),alias);
+  assert.equal(ext.localPath('/home/user/project/..'),alias?'/var/home/user':'/home/user');
+  assert.equal(ext.localPath('/home-extra/user'),'/home-extra/user');
+  assert.equal(ext.localPath('/home/../etc'),'/etc');
+  assert(!ext.sameFolder('/home/user/project','/home/user/Project'));
+  assert(!ext.sameFolder('/home/user/project','/var/home/user/project2'));
+  console.log('Linux home alias and path boundaries passed, alias active:',alias);
+}
 const drafts=new Map();
 const ctx={subscriptions:[],globalStorageUri:vs.Uri.file(path.join(root,'storage')),workspaceState:{
   get:key=>key==='layout'?storage:drafts.get(key),
@@ -184,6 +194,7 @@ async function launch(){
  let html;
  const web={postMessage:m=>{if(m.type==='problem'||m.type==='offline')console.error(m);sendToUI({data:m})},onDidReceiveMessage:f=>{listeners.push(f);return {dispose(){listeners.pop()}}},set html(s){html=s}};
  provider.resolveWebviewView({webview:web,visible:true,onDidDispose(fn){disposeView=fn}});
+ assert.equal(html.includes('id="mic" hidden'),process.platform!=='win32');
  const ids=[...html.matchAll(/id="(\w+)"/g)].map(m=>m[1]);fields=Object.fromEntries(ids.map(id=>[id,new Element('',id)]));
  const script=html.match(/<script nonce=".+?">([\s\S]*?)<\/script>/)[1];
  const document={createElement:s=>new Element(s),getElementById:get,createTextNode:s=>({textContent:s})};
